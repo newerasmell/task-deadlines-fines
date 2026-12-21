@@ -29,31 +29,42 @@ function latinWords(text: string | null | undefined): string[] {
     .split(/\s+/)
     .filter((w) => !NON_LATIN.test(w))
     .join(" ");
-  return plain(kept).split(" ").filter(Boolean);
+  return plain(kept).replace(CONCENTRATION_PHRASES, " ").split(" ").filter(Boolean);
 }
 
 // Words that say nothing about which product it is: concentrations, sizes,
 // the decant words of our markets and the usual marketing words. A word not
 // here that one side has and the other doesn't makes it another product.
 const GENERIC = new Set(
-  `eau de du la le l parfum perfume parfem parfema parfemska voda toilette cologne edp edt edc extrait
+  `de du la le l parfum perfume parfem parfema parfemska voda toilette cologne edp edt edc extrait
   spray vapo vaporisateur natural ml tester decant decants dekant dekanti odstrik odstrek odstrekk uzorak vzorek
   vzorky sample samples atomizer atomiser travel refillable refill fragrance fragrances for pour men man mens
-  women woman womens unisex new original authentic size sizes bottle the and`
+  women woman womens unisex new original authentic size sizes bottle the and
+  za muskarce muskarca zene zenu zensko musko muski zenski damska damsky damski panska pansky pro muze zeny
+  dla mezczyzn kobiet ferfi noi ferfiaknak noknek toaletna toaletni parfemova parfemovy parfimirana parfumska
+  kolonjska kolnska kolinska extrakt woda toaletowa perfumowana`
     .split(/\s+/)
     .filter(Boolean)
 );
+// Not „eau“ on its own: „Eau Sauvage“ is another perfume than „Sauvage“ —
+// only the whole concentration phrases below are taken out of a name.
 
 const SIZE_WORD = /^\d+(ml)?$/; // „100“, „100ml“ once punctuation is gone
 
+// On the plain (lower-case, accent-free) text; English and our markets' words
+// (HR/SI/CZ/SK/PL): „toaletna voda“ = EDT, „parfémový extrakt“ = extrait…
 const CONCENTRATION: [RegExp, string][] = [
-  [/\bextrait\b/, "EXTRAIT"],
+  [/\bextrait\b|\bextrakt\b/, "EXTRAIT"],
   [/\belixir\b/, "ELIXIR"],
-  [/\beau de parfum\b|\bedp\b/, "EDP"],
-  [/\beau de toilette\b|\bedt\b/, "EDT"],
-  [/\beau de cologne\b|\bedc\b|\bcologne\b/, "EDC"], // „Aventus Cologne“ is not Aventus
-  [/\bparfum\b|\bpure perfume\b/, "PARFUM"],
+  [/\beau de parfum\b|\bedp\b|\bparfemska voda\b|\bparfimirana voda\b|\bparfumska voda\b|\bparfemova voda\b|\bwoda perfumowana\b/, "EDP"],
+  [/\beau de toilette\b|\bedt\b|\btoaletna voda\b|\btoaletni voda\b|\bwoda toaletowa\b/, "EDT"],
+  [/\beau de cologne\b|\bedc\b|\bcologne\b|\bkolonjska voda\b|\bkolnska voda\b|\bkolinska voda\b|\bwoda kolonska\b/, "EDC"], // „Aventus Cologne“ is not Aventus
+  [/\bparfum\b|\bparfem\b|\bpure perfume\b/, "PARFUM"],
 ];
+
+// Whole phrases taken out of a name before its words are compared.
+const CONCENTRATION_PHRASES =
+  /\b(eau de parfum|eau de toilette|eau de cologne|extrait de parfum|parfemska voda|parfimirana voda|parfumska voda|parfemova voda|toaletna voda|toaletni voda|kolonjska voda|kolnska voda|kolinska voda|woda perfumowana|woda toaletowa|woda kolonska)\b/g;
 
 export function concentration(text: string | null | undefined): string | null {
   const p = plain(text);
@@ -145,6 +156,8 @@ export interface Offer {
   tester: boolean;
   price: number;
   available: boolean;
+  url?: string; // set for offers read from a page (non-Shopify sites)
+  currency?: string; // when the page names its own currency
 }
 
 interface ShopifyVariant {
@@ -214,6 +227,19 @@ export function match(our: Ours, offer: Offer): MatchHow | null {
 export function searchQuery(our: Ours): string {
   const q = [our.brand, ...[...our.words].sort()].join(" ").trim();
   return q || our.title;
+}
+
+/**
+ * What to type into a non-Shopify site's search: the brand and the name's
+ * own words in their order, without concentration, gender or size words
+ * („Christian Dior“ + „Eau Sauvage Eau de Toilette 100 ml“ ->
+ * „christian dior eau sauvage“); `nameOnly` drops the brand, for a retry.
+ */
+export function siteQuery(p: { title: string; vendor: string | null }, nameOnly = false): string {
+  const brand = plain(p.vendor);
+  const brandSet = new Set(brand.split(" "));
+  const words = latinWords(p.title).filter((w) => !GENERIC.has(w) && !SIZE_WORD.test(w) && w.length > 1 && !brandSet.has(w));
+  return (nameOnly ? words : [brand, ...words]).join(" ").trim() || p.title;
 }
 
 /** Decants and minis (up to 25 ml) are compared among themselves, not with full bottles. */

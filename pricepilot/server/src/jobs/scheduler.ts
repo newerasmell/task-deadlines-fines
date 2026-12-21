@@ -13,7 +13,7 @@ import { syncPageViews } from "../services/pageViewsSync";
 const SOURCE_REFRESH_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
 async function tickSourceRefresh() {
-  const sources = await prisma.source.findMany({ where: { active: true, autoRefresh: true, type: { not: "shopify_json" } } }); // Shopify competitors: only by hand
+  const sources = await prisma.source.findMany({ where: { active: true, autoRefresh: true, type: { notIn: ["shopify_json", "firecrawl"] } } }); // market-check sources: only by hand
   const now = Date.now();
   for (const source of sources) {
     const due = !source.lastRefreshedAt || now - source.lastRefreshedAt.getTime() >= SOURCE_REFRESH_INTERVAL_MS;

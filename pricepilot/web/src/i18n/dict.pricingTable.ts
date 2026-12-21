@@ -158,4 +158,15 @@ export const pricingTable: Record<string, string> = {
   "Скрий": "Hide",
   "Търси избраните продукти при Shopify конкурентите сега": "Look the selected products up at the Shopify competitors now",
   "Провери пазара за избраните": "Check the market for the selected",
+
+  // Step 2: Firecrawl (paid) competitors
+  "Проверява всички продукти при всички конкуренти. Сайтовете извън Shopify са платени (Firecrawl) — преди голяма проверка се иска потвърждение.": "Checks every product with every competitor. Sites not on Shopify are paid (Firecrawl) — a large check asks for confirmation first.",
+  "Firecrawl: {used} от {cap} кредита този месец": "Firecrawl: {used} of {cap} credits this month",
+  "Firecrawl: няма ключ (FIRECRAWL_API_KEY)": "Firecrawl: no key (FIRECRAWL_API_KEY)",
+  "Платена проверка: до {credits} кредита Firecrawl": "Paid check: up to {credits} Firecrawl credits",
+  "{label}: до {credits} кредита": "{label}: up to {credits} credits",
+  "Този месец: {used} от {cap} кредита": "This month: {used} of {cap} credits",
+  "Продължи": "Continue",
+  "Само безплатните": "Free ones only",
+  "Кредити: {credits}": "Credits: {credits}",
 };

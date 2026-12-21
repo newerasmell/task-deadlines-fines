@@ -287,6 +287,11 @@ export async function refreshSource(
     // by hand). The scheduler and "Refresh now" don't distinguish source
     // types before calling this, so this just no-ops rather than treating
     // the missing searchUrlTemplate as a failure and marking it degraded.
+    // Paid (Firecrawl) sources only run from the market check, after a person confirms the cost.
+    if (source.type === "firecrawl") {
+      return { ok: false, matched: source.lastMatchedCount ?? 0, error: "Платен източник — проверява се от „Ценообразуване“." };
+    }
+
     if (source.type === "manual_import") {
       return { ok: true, matched: source.lastMatchedCount ?? 0 };
     }

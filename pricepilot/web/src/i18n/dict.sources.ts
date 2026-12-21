@@ -115,4 +115,11 @@ export const sources: Record<string, string> = {
 
   // Competitors' prices check (Shopify shops)
   "Само адресът на магазина. Проверява се дали е Shopify; валутата се взима сама. Проверките се пускат само ръчно от „Ценообразуване“.": "Just the shop's address. It is checked to be a Shopify shop; the currency is read from it. Checks only run by hand from „Pricing“.",
+
+  // Step 2: Firecrawl (paid) competitors
+  "Чете се през Firecrawl — всяка страница струва кредити": "Read through Firecrawl — every page costs credits",
+  "платено": "paid",
+  "Сайт извън Shopify (Firecrawl — платено)": "Site not on Shopify (Firecrawl — paid)",
+  "{EAN} — баркодът, {QUERY} — марка и име. до 3 кредита на продукт при всяка проверка; проверява се само ръчно от „Ценообразуване“.": "{EAN} — the barcode, {QUERY} — brand and name. Up to 3 credits per product on every check; checked only by hand from „Pricing“.",
+  "AI разчитане, когато страницата няма структурирани данни (+5 кредита на страница)": "AI extraction when the page has no structured data (+5 credits a page)",
 };

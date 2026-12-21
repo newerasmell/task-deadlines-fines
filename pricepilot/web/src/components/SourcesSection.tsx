@@ -8,7 +8,7 @@ import type { useI18n } from "../i18n/I18nContext";
 
 type T = ReturnType<typeof useI18n>["t"];
 
-const MAX_SOURCES_PER_STORE = 4; // was 3 per the original brief; raised at the user's request
+const MAX_SOURCES_PER_STORE = 10; // was 3 per the original brief, then 4; raised to 10 with paid/Shopify competitors
 
 type SourceTab = "edit" | "import" | "results" | "queue";
 
@@ -142,12 +142,15 @@ export function SourcesSection({ storeId }: { storeId: string }) {
                   {s.degraded && <span className="tag">{t("влошено")}</span>}
                   {!s.active && <span className="tag">{t("неактивно")}</span>}
                   {!s.autoRefresh && <span className="tag">{t("само ръчно")}</span>}
+                  {s.type === "firecrawl" && (
+                    <span className="tag" title={t("Чете се през Firecrawl — всяка страница струва кредити")}>{t("платено")}</span>
+                  )}
                 </span>
               }
               headerRight={
                 <div className="entity-row-actions" onClick={(e) => e.stopPropagation()}>
                   {refreshResult[s.id] && <span className="small">{refreshResult[s.id]}</span>}
-                  {s.type !== "manual_import" && (
+                  {s.type !== "manual_import" && s.type !== "firecrawl" && (
                     <button className="small-btn secondary" onClick={() => refreshSource(s.id)} disabled={refreshing === s.id}>
                       {refreshing === s.id ? t("Обновяване…") : t("Обнови сега")}
                     </button>
@@ -563,6 +566,7 @@ function SourceForm({
   const [currency, setCurrency] = useState(source?.currency ?? "");
   const [active, setActive] = useState(source?.active ?? true);
   const [autoRefresh, setAutoRefresh] = useState(source?.autoRefresh ?? true);
+  const [aiExtract, setAiExtract] = useState(source?.aiExtract ?? false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -579,9 +583,9 @@ function SourceForm({
   // if they genuinely want it on.
   function handleTypeChange(next: SourceType) {
     setType(next);
-    if (next === "jeftinije_hr" || next === "notino_hr" || next === "shopify_json") {
+    if (next === "jeftinije_hr" || next === "notino_hr" || next === "shopify_json" || next === "firecrawl") {
       setAutoRefresh(false);
-      if (!baseUrl && next !== "shopify_json") setBaseUrl(next === "jeftinije_hr" ? "https://www.jeftinije.hr" : "https://www.notino.hr");
+      if (!baseUrl && (next === "jeftinije_hr" || next === "notino_hr")) setBaseUrl(next === "jeftinije_hr" ? "https://www.jeftinije.hr" : "https://www.notino.hr");
     } else if (!isEdit) {
       setAutoRefresh(true);
     }
@@ -603,7 +607,9 @@ function SourceForm({
         // server fills it), and it's only ever checked by hand.
         ...(type === "shopify_json" ? {} : { currency: currency.trim() || null }),
         active,
-        autoRefresh: type === "shopify_json" ? false : autoRefresh,
+        // Shopify and Firecrawl competitors are only ever checked by hand.
+        autoRefresh: type === "shopify_json" || type === "firecrawl" ? false : autoRefresh,
+        ...(type === "firecrawl" ? { aiExtract } : {}),
       };
       if (isEdit) await api(`/sources/${source!.id}`, { method: "PATCH", body: JSON.stringify(body) });
       else await api("/sources", { method: "POST", body: JSON.stringify(body) });
@@ -645,6 +651,7 @@ function SourceForm({
             <option value="manual_import">{t("Ръчно импортиране (проучване чрез Cowork → CSV)")}</option>
             <option value="jeftinije_hr">{t("jeftinije.hr (масово сканиране на брандове)")}</option>
             <option value="notino_hr">{t("notino.hr (сканиране по бранд — тест)")}</option>
+            <option value="firecrawl">{t("Сайт извън Shopify (Firecrawl — платено)")}</option>
           </select>
         </label>
       </div>
@@ -688,6 +695,28 @@ function SourceForm({
           />
         </label>
       )}
+      {type === "firecrawl" && (
+        <>
+          <label>
+            {t("Шаблон за URL за търсене")}
+            <input
+              value={searchUrlTemplate}
+              onChange={(e) => setSearchUrlTemplate(e.target.value)}
+              placeholder="https://www.zivada.hr/hledat/?q={QUERY}"
+              required
+            />
+          </label>
+          <p className="muted small" style={{ margin: 0 }}>
+            {t(
+              "{EAN} — баркодът, {QUERY} — марка и име. до 3 кредита на продукт при всяка проверка; проверява се само ръчно от „Ценообразуване“."
+            )}
+          </p>
+          <label style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <input type="checkbox" checked={aiExtract} onChange={(e) => setAiExtract(e.target.checked)} />
+            {t("AI разчитане, когато страницата няма структурирани данни (+5 кредита на страница)")}
+          </label>
+        </>
+      )}
       {type === "jeftinije_hr" && (
         <p className="muted small" style={{ margin: 0 }}>
           {t(
@@ -706,7 +735,7 @@ function SourceForm({
         <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} />
         {t("Активен")}
       </label>
-      {type !== "shopify_json" && (
+      {type !== "shopify_json" && type !== "firecrawl" && (
         <label style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
           <input type="checkbox" checked={autoRefresh} onChange={(e) => setAutoRefresh(e.target.checked)} />
           {t('Автоматично обновяване на всеки 24ч (без отметка = само при натискане на "Обнови сега")')}

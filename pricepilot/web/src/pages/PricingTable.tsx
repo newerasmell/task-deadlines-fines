@@ -7,6 +7,8 @@ import type {
   CodFormulaInfo,
   CodFormulaMode,
   CodScenarioInput,
+  MarketCheckResponse,
+  MarketNeedsConfirm,
   MarketStatus,
   MatchHow,
   PricingRow,
@@ -218,6 +220,12 @@ export function PricingTable() {
   const [marketStarting, setMarketStarting] = useState(false);
   const [marketDismissed, setMarketDismissed] = useState(false);
   const marketRunning = Boolean(market?.job?.running);
+  // A paid (Firecrawl) check the server wants a yes for first, with the
+  // request it answered so "Продължи" can re-send exactly that.
+  const [marketConfirm, setMarketConfirm] = useState<{ info: MarketNeedsConfirm; productIds?: string[] } | null>(null);
+  const shopifyCount = market?.shopifySourceCount ?? 0;
+  const paidCount = market?.paidSourceCount ?? 0;
+  const canCheckMarket = shopifyCount + paidCount > 0;
 
   async function refresh() {
     if (!currentStore) return;
@@ -271,16 +279,21 @@ export function PricingTable() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [marketRunning, currentStore?.id]);
 
-  async function startMarketCheck(productIds?: string[]) {
+  async function startMarketCheck(productIds?: string[], paid?: "confirm" | "skip") {
     if (!currentStore) return;
     setMarketError(null);
     setMarketDismissed(false);
+    setMarketConfirm(null);
     setMarketStarting(true);
     try {
-      await api(`/market/${currentStore.id}/check`, {
+      const body: { productIds?: string[]; paid?: "confirm" | "skip" } = {};
+      if (productIds) body.productIds = productIds;
+      if (paid) body.paid = paid;
+      const res = await api<MarketCheckResponse>(`/market/${currentStore.id}/check`, {
         method: "POST",
-        body: JSON.stringify(productIds ? { productIds } : {}),
+        body: JSON.stringify(body),
       });
+      if (!res.ok && res.needsConfirm) setMarketConfirm({ info: res, productIds });
     } catch (err) {
       // 409: one is already running — just show that one's progress.
       if (!(err instanceof ApiError && err.status === 409)) {
@@ -839,7 +852,7 @@ export function PricingTable() {
             {row.priority ? t("Премахни приоритет") : t("Маркирай приоритет")}
           </button>
         )}
-        {!isCod && (market?.shopifySourceCount ?? 0) > 0 && (
+        {!isCod && canCheckMarket && (
           <button
             className="small-btn secondary"
             onClick={() => startMarketCheck([row.productId])}
@@ -921,16 +934,60 @@ export function PricingTable() {
         <h1>
           {t("Ценообразуване")} — {currentStore.name}
         </h1>
-        {!isCod && (market?.shopifySourceCount ?? 0) > 0 && (
+        {!isCod && canCheckMarket && (
           <button
             onClick={() => startMarketCheck()}
             disabled={marketRunning || marketStarting}
-            title={t("Прочита целите каталози на Shopify конкурентите и съпоставя всички продукти. Безплатно.")}
+            title={
+              paidCount > 0
+                ? t("Проверява всички продукти при всички конкуренти. Сайтовете извън Shopify са платени (Firecrawl) — преди голяма проверка се иска потвърждение.")
+                : t("Прочита целите каталози на Shopify конкурентите и съпоставя всички продукти. Безплатно.")
+            }
           >
             {marketRunning ? t("Проверява се…") : t("Провери пазара за всички")}
           </button>
         )}
       </div>
+      {!isCod && paidCount > 0 && market?.firecrawl && (
+        <div className="small muted" style={{ textAlign: "right", marginTop: -8, marginBottom: 8 }}>
+          {market.firecrawl.configured
+            ? t("Firecrawl: {used} от {cap} кредита този месец", { used: market.firecrawl.used, cap: market.firecrawl.cap })
+            : t("Firecrawl: няма ключ (FIRECRAWL_API_KEY)")}
+        </div>
+      )}
+      {!isCod && marketConfirm && (
+        <div className="market-banner market-banner-warning">
+          <div>
+            <strong>{t("Платена проверка: до {credits} кредита Firecrawl", { credits: marketConfirm.info.estimate.credits })}</strong>
+          </div>
+          {marketConfirm.info.estimate.sources.length > 0 && (
+            <ul className="small">
+              {marketConfirm.info.estimate.sources.map((src) => (
+                <li key={src.label}>
+                  {t("{label}: до {credits} кредита", { label: src.label, credits: src.credits })}
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="small">
+            {t("Този месец: {used} от {cap} кредита", { used: marketConfirm.info.month.used, cap: marketConfirm.info.month.cap })}
+          </div>
+          {marketConfirm.info.warning && <div>{marketConfirm.info.warning}</div>}
+          <div style={{ display: "flex", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
+            <button className="small-btn" onClick={() => startMarketCheck(marketConfirm.productIds, "confirm")} disabled={marketStarting}>
+              {t("Продължи")}
+            </button>
+            {shopifyCount > 0 && (
+              <button className="small-btn secondary" onClick={() => startMarketCheck(marketConfirm.productIds, "skip")} disabled={marketStarting}>
+                {t("Само безплатните")}
+              </button>
+            )}
+            <button className="small-btn secondary" onClick={() => setMarketConfirm(null)} disabled={marketStarting}>
+              {t("Отказ")}
+            </button>
+          </div>
+        </div>
+      )}
 
       {!isCod && marketError && (
         <div className="market-banner market-banner-error">
@@ -965,6 +1022,9 @@ export function PricingTable() {
               })}{" "}
               {market.job.report.unmatched > 0 && <Link to="/unmatched">{t("Към несъпоставените →")}</Link>}
             </div>
+          )}
+          {!market.job.running && (market.job.creditsUsed ?? 0) > 0 && (
+            <div className="small">{t("Кредити: {credits}", { credits: market.job.creditsUsed ?? 0 })}</div>
           )}
           {market.job.errors.length > 0 && (
             <ul className="small">
@@ -1079,7 +1139,7 @@ export function PricingTable() {
               {t("Приложи")}
             </button>
           </span>
-          {!isCod && (market?.shopifySourceCount ?? 0) > 0 && (
+          {!isCod && canCheckMarket && (
             <button
               className="secondary"
               onClick={() => startMarketCheck(Array.from(selected))}

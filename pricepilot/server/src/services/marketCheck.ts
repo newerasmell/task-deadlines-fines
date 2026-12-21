@@ -22,6 +22,7 @@ import {
   ours as toOurs,
   plain,
   searchQuery,
+  siteQuery,
   type MatchHow,
   type Offer,
   type Ours,
@@ -31,6 +32,8 @@ import { prisma } from "../lib/prisma";
 import { buildFallbackMatchKey, normalizeBarcode } from "../lib/textNormalize";
 import { resolveMatchesForStore } from "./matching";
 import { readCatalog, searchShop, shopInfo } from "./shopifyShop";
+import { AI_PAGE_CREDITS, FirecrawlCapError, firecrawlStatus, RAW_PAGE_CREDITS, readPage } from "./firecrawl";
+import { AI_EXTRACT, offersFromAi, offersFromJsonLd } from "../lib/pageOffers";
 
 const DEGRADE_AFTER_FAILURES = 3;
 const HISTORY_KEEP = 30;
@@ -52,6 +55,7 @@ export interface MarketJob {
   message: string;
   errors: string[];
   report: MarketReport | null;
+  creditsUsed: number;
 }
 
 interface OurItem {
@@ -200,8 +204,8 @@ async function saveOffers(params: {
       // products.json has no barcodes: keep one a product's page gave us earlier.
       competitorBarcode: o.barcode ?? before?.competitorBarcode ?? null,
       price: o.price,
-      currency,
-      url: `https://${domain}/products/${o.handle}?variant=${o.variantId}`,
+      currency: o.currency ?? currency,
+      url: o.url ?? `https://${domain}/products/${o.handle}?variant=${o.variantId}`,
       ml: o.ml,
       tester: o.tester,
       available: o.available,
@@ -307,6 +311,79 @@ async function markSource(source: Source, actor: string, result: { matched: numb
   }
 }
 
+// ---- paid sources (step 2): sites not on Shopify, read through Firecrawl ----
+
+/**
+ * Up to how many credits one product costs on one paid source: its search
+ * page, one retry by name only when the search found nothing, and one
+ * product page (each page +5 with AI reading).
+ */
+function creditsPerProduct(source: Source): number {
+  return (RAW_PAGE_CREDITS + (source.aiExtract ? AI_PAGE_CREDITS : 0)) * 3;
+}
+
+function siteSearchUrl(template: string, product: Product, nameOnly = false): string {
+  const ean = (product.barcode ?? "").replace(/\D/g, "");
+  if (ean && template.includes("{EAN}") && !nameOnly) return template.replace("{EAN}", ean).replace("{QUERY}", "");
+  return template.replace("{QUERY}", encodeURIComponent(siteQuery(product, nameOnly))).replace("{EAN}", "");
+}
+
+async function pageOffers(store: Store, source: Source, url: string, counter: { credits: number }): Promise<Offer[]> {
+  const page = await readPage({ url, storeId: store.id, sourceId: source.id, country: store.marketCode, counter });
+  const offers = offersFromJsonLd(page.html ?? "", url);
+  if (offers.length > 0 || !source.aiExtract) return offers;
+  const ai = await readPage({ url, storeId: store.id, sourceId: source.id, country: store.marketCode, ai: AI_EXTRACT, counter });
+  return offersFromAi(ai.json, url);
+}
+
+/** An offer that is ours by name, its size unknown (a search listing's „from“ price): worth opening its page. */
+function sameNameAnySize(items: OurItem[], offer: Offer): boolean {
+  return items.some((i) => match({ ...i.ours, ml: null }, { ...offer, ml: null }) === "same");
+}
+
+async function searchPaidSource(
+  store: Store,
+  source: Source,
+  groups: Product[][],
+  onStep: () => void,
+  errors: string[],
+  counter: { credits: number }
+): Promise<MarketReport> {
+  const report = emptyReport();
+  const fallbackCurrency = source.currency ?? store.currency;
+  const domain = domainOf(source.baseUrl);
+  for (const group of groups) {
+    const items = toOurItems(group);
+    try {
+      const template = source.searchUrlTemplate ?? "";
+      const searchUrl = siteSearchUrl(template, group[0]);
+      let offers = await pageOffers(store, source, searchUrl, counter);
+      if (offers.length === 0) {
+        // Nothing found: once more by the name alone (shops spell brands their own way).
+        const retryUrl = siteSearchUrl(template, group[0], true);
+        if (retryUrl !== searchUrl) offers = await pageOffers(store, source, retryUrl, counter);
+      }
+      let matches = matchOffers(offers, items);
+      const found = [...matches.values()].some((m) => m.autoProductId);
+      if (!found) {
+        // A search page often lists the product without sizes: open its own page once.
+        const next = offers.find((o) => o.url && o.url !== searchUrl && sameNameAnySize(items, o));
+        if (next?.url) {
+          offers = [...offers, ...(await pageOffers(store, source, next.url, counter))];
+          matches = matchOffers(offers, items);
+        }
+      }
+      addReport(report, await saveOffers({ source, domain, currency: fallbackCurrency, offers, matches, whole: false, onlyMatched: true }));
+    } catch (err) {
+      if (err instanceof FirecrawlCapError) throw err; // the cap stops every paid read, not just this product
+      errors.push(`${source.label} · ${group[0].title}: ${err instanceof Error ? err.message : "неизвестна грешка"}`);
+    } finally {
+      onStep();
+    }
+  }
+  return report;
+}
+
 // ---- jobs: one at a time per store, kept in memory (a restart forgets them; the data is already saved) ----
 
 const jobs = new Map<string, MarketJob>();
@@ -321,12 +398,16 @@ export async function shopifySources(storeId: string): Promise<Source[]> {
   return prisma.source.findMany({ where: { storeId, type: "shopify_json", active: true }, orderBy: { createdAt: "asc" } });
 }
 
+export async function paidSources(storeId: string): Promise<Source[]> {
+  return prisma.source.findMany({ where: { storeId, type: "firecrawl", active: true }, orderBy: { createdAt: "asc" } });
+}
+
 function errorText(source: Source, err: unknown): string {
   const why = err instanceof MarketError ? err.message : err instanceof Error ? err.message : "неизвестна грешка";
   return `${source.label}: ${why}`;
 }
 
-function summary(kind: MarketJob["kind"], products: number | null, report: MarketReport, errors: string[]): string {
+function summary(kind: MarketJob["kind"], products: number, report: MarketReport, errors: string[], credits: number): string {
   const what = kind === "all" ? "Пазарът е проверен за всички продукти" : `Пазарът е проверен за ${products} продукта`;
   const parts = [
     `${what}: ${report.offersRead} оферти прочетени`,
@@ -334,27 +415,59 @@ function summary(kind: MarketJob["kind"], products: number | null, report: Marke
     `${report.otherSize} само в друг размер`,
   ];
   if (kind === "all") parts.push(`${report.unmatched} несъпоставени`);
+  if (credits > 0) parts.push(`${credits} кредита Firecrawl`);
   return parts.join(", ") + (errors.length ? `. Грешки: ${errors.length}.` : ".");
 }
 
-/** Starts a check in the background and returns its job at once; throws MarketBusyError / MarketError. */
-export async function startMarketCheck(storeId: string, actor: string, productIds?: string[]): Promise<MarketJob> {
+export interface MarketNeedsConfirm {
+  needsConfirm: true;
+  estimate: { credits: number; sources: { label: string; credits: number }[] };
+  month: { used: number; cap: number; remaining: number };
+  warning: string | null;
+}
+
+/**
+ * Starts a check in the background and returns its job at once — or, when
+ * paid sources are involved and the check is big (or over the monthly cap,
+ * or there's no key), what it would cost, to be confirmed with
+ * paid: "confirm" or run without them with paid: "skip".
+ */
+export async function startMarketCheck(
+  storeId: string,
+  actor: string,
+  productIds?: string[],
+  paid?: "confirm" | "skip"
+): Promise<MarketJob | MarketNeedsConfirm> {
   if (jobs.get(storeId)?.running) throw new MarketBusyError("Вече тече проверка на пазара за този магазин.");
   const store = await prisma.store.findUnique({ where: { id: storeId } });
   if (!store) throw new MarketError("Няма такъв магазин.");
-  const sources = await shopifySources(storeId);
-  if (sources.length === 0) {
-    throw new MarketError("Няма активни Shopify конкуренти за този магазин. Добави ги в Магазини → Източници.");
+  const shopify = await shopifySources(storeId);
+  const paidList = paid === "skip" ? [] : await paidSources(storeId);
+  if (shopify.length + paidList.length === 0) {
+    throw new MarketError("Няма активни конкуренти за проверка в този магазин. Добави ги в Магазини → Източници.");
   }
 
-  let groups: Product[][] = [];
-  if (productIds) {
-    const picked = await prisma.product.findMany({ where: { storeId, id: { in: productIds } } });
-    if (picked.length === 0) throw new MarketError("Не са избрани продукти.");
-    // One search per Shopify product: its sizes are found together.
-    const byProduct = new Map<string, Product[]>();
-    for (const p of picked) byProduct.set(p.shopifyProductId, [...(byProduct.get(p.shopifyProductId) ?? []), p]);
-    groups = [...byProduct.values()];
+  const picked = await prisma.product.findMany({ where: productIds ? { storeId, id: { in: productIds } } : { storeId } });
+  if (productIds && picked.length === 0) throw new MarketError("Не са избрани продукти.");
+  // One search per Shopify product: its sizes are found together.
+  const byProduct = new Map<string, Product[]>();
+  for (const p of picked) byProduct.set(p.shopifyProductId, [...(byProduct.get(p.shopifyProductId) ?? []), p]);
+  const groups = [...byProduct.values()];
+
+  const counter = { credits: 0 };
+  if (paidList.length > 0) {
+    const fc = await firecrawlStatus();
+    const perSource = paidList.map((s) => ({ label: s.label, credits: groups.length * creditsPerProduct(s) }));
+    const credits = perSource.reduce((a, b) => a + b.credits, 0);
+    const remaining = Math.max(0, fc.cap - fc.used);
+    const warning = !fc.configured
+      ? "Няма ключ за Firecrawl (FIRECRAWL_API_KEY в Render) — платените сайтове няма да се проверят."
+      : credits > remaining
+        ? `Оценката е над оставащите ${remaining} кредита за месеца — проверката ще спре при тавана.`
+        : null;
+    if (paid !== "confirm" && (credits > fc.confirmAbove || credits > remaining || !fc.configured)) {
+      return { needsConfirm: true, estimate: { credits, sources: perSource }, month: { used: fc.used, cap: fc.cap, remaining }, warning };
+    }
   }
 
   const kind: MarketJob["kind"] = productIds ? "selected" : "all";
@@ -364,41 +477,59 @@ export async function startMarketCheck(storeId: string, actor: string, productId
     startedAt: new Date().toISOString(),
     finishedAt: null,
     done: 0,
-    total: productIds ? groups.length * sources.length : sources.length,
+    total: (productIds ? groups.length * shopify.length : shopify.length) + groups.length * paidList.length,
     message: "Проверката тече…",
     errors: [],
     report: null,
+    creditsUsed: 0,
   };
   jobs.set(storeId, job);
 
   void (async () => {
     const report = emptyReport();
+    const tick = () => {
+      job.done++;
+      job.creditsUsed = counter.credits;
+    };
     try {
-      for (const source of sources) {
+      for (const source of shopify) {
         try {
           const r = productIds
-            ? await searchShopifySource(source, groups, () => job.done++, job.errors)
+            ? await searchShopifySource(source, groups, tick, job.errors)
             : await readShopifySource(store, source);
           addReport(report, r);
           if (!productIds) {
-            job.done++;
+            tick();
             await markSource(source, actor, { matched: r.matched });
           }
         } catch (err) {
           job.errors.push(errorText(source, err));
           if (!productIds) {
-            job.done++;
+            tick();
             await markSource(source, actor, { error: errorText(source, err) });
           }
         }
       }
+      for (const source of paidList) {
+        try {
+          const r = await searchPaidSource(store, source, groups, tick, job.errors, counter);
+          addReport(report, r);
+          await markSource(source, actor, { matched: r.matched });
+        } catch (err) {
+          job.errors.push(errorText(source, err));
+          await markSource(source, actor, { error: errorText(source, err) });
+          if (err instanceof FirecrawlCapError) break;
+        }
+      }
       await resolveMatchesForStore(storeId);
-      job.message = summary(kind, groups.length, report, job.errors);
+      job.message = summary(kind, groups.length, report, job.errors, counter.credits);
     } catch (err) {
       job.errors.push(err instanceof Error ? err.message : "неизвестна грешка");
       job.message = "Проверката спря с грешка.";
     } finally {
       job.report = report;
+      job.creditsUsed = counter.credits;
+      job.done = job.total;
       job.running = false;
       job.finishedAt = new Date().toISOString();
     }

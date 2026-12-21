@@ -17,8 +17,8 @@ import { resolveMatchesForStore } from "../services/matching";
 
 export const sourcesRouter = Router();
 
-// Was 3 per the original brief; raised to 4 at the user's request.
-const MAX_SOURCES_PER_STORE = 4;
+// Was 3 per the original brief, then 4; 10 once free Shopify competitors and paid sites came in.
+const MAX_SOURCES_PER_STORE = 10;
 
 sourcesRouter.get("/", async (req, res) => {
   const storeId = typeof req.query.storeId === "string" ? req.query.storeId : undefined;
@@ -45,7 +45,7 @@ const currencyField = z.preprocess(
 const createSchema = z.object({
   storeId: z.string().min(1),
   label: z.string().min(1),
-  type: z.enum(["shopify_json", "scrape", "manual_import", "jeftinije_hr", "notino_hr"]),
+  type: z.enum(["shopify_json", "scrape", "manual_import", "jeftinije_hr", "notino_hr", "firecrawl"]),
   baseUrl: z.string().min(1),
   searchUrlTemplate: z.string().nullable().optional(),
   // Null (or omitted) means "same currency as the store" — the pre-existing
@@ -60,6 +60,8 @@ const createSchema = z.object({
   // the same style of brand-listing crawl (currently a single-brand test),
   // manual-only for the same reason.
   autoRefresh: z.boolean().optional(),
+  // firecrawl only: AI reading when a page has no structured data (paid extra).
+  aiExtract: z.boolean().optional(),
 });
 
 // A Shopify competitor is just its address: check it's really a Shopify
@@ -77,6 +79,13 @@ async function shopifyFields(baseUrl: string, storeId: string) {
   };
 }
 
+// A paid source is read only from a search URL we fill per product.
+function firecrawlProblem(template: string | null | undefined): string | null {
+  if (!template || !/^https?:\/\//i.test(template)) return "Въведи адреса за търсене в сайта, напр. https://www.zivada.hr/hledat/?q={QUERY}.";
+  if (!template.includes("{QUERY}") && !template.includes("{EAN}")) return "Адресът за търсене трябва да съдържа {QUERY} или {EAN}.";
+  return null;
+}
+
 sourcesRouter.post("/", async (req, res) => {
   const parsed = createSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
@@ -88,6 +97,11 @@ sourcesRouter.post("/", async (req, res) => {
 
   const autoRefresh = parsed.data.autoRefresh ?? (parsed.data.type !== "jeftinije_hr" && parsed.data.type !== "notino_hr");
   let data = { ...parsed.data, autoRefresh };
+  if (data.type === "firecrawl") {
+    const problem = firecrawlProblem(data.searchUrlTemplate);
+    if (problem) return res.status(400).json({ error: problem });
+    data = { ...data, autoRefresh: false };
+  }
   if (data.type === "shopify_json") {
     try {
       data = { ...data, ...(await shopifyFields(data.baseUrl, data.storeId)) };
@@ -128,6 +142,11 @@ sourcesRouter.patch("/:id", async (req, res) => {
     }
   } else if ((parsed.data.type ?? existing.type) === "shopify_json") {
     parsed.data.autoRefresh = false; // only by hand
+  }
+  if ((parsed.data.type ?? existing.type) === "firecrawl") {
+    const problem = firecrawlProblem(parsed.data.searchUrlTemplate !== undefined ? parsed.data.searchUrlTemplate : existing.searchUrlTemplate);
+    if (problem) return res.status(400).json({ error: problem });
+    parsed.data.autoRefresh = false; // paid: only by hand, with a confirmation
   }
 
   const identityChanged = IDENTITY_FIELDS.some(
@@ -173,6 +192,10 @@ sourcesRouter.post("/:id/refresh", async (req, res) => {
   const sourceId = req.params.id;
   const source = await prisma.source.findUnique({ where: { id: sourceId } });
   if (!source) return res.status(404).json({ error: "Source not found" });
+
+  if (source.type === "firecrawl") {
+    return res.status(400).json({ error: "Платените сайтове се проверяват от „Ценообразуване“, с потвърждение на цената." });
+  }
 
   if (isSourceRefreshing(sourceId)) {
     return res.json({ ok: true, started: false, alreadyRunning: true });

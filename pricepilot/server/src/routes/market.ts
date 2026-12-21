@@ -2,7 +2,8 @@ import { Router } from "express";
 import { z } from "zod";
 import { domainOf, MarketError } from "../lib/marketMatch";
 import { prisma } from "../lib/prisma";
-import { MarketBusyError, marketJob, shopifySources, startMarketCheck } from "../services/marketCheck";
+import { MarketBusyError, marketJob, paidSources, shopifySources, startMarketCheck } from "../services/marketCheck";
+import { firecrawlStatus } from "../services/firecrawl";
 import { shopInfo } from "../services/shopifyShop";
 
 export const marketRouter = Router();
@@ -14,19 +15,38 @@ async function actorName(userId: string | undefined): Promise<string> {
 }
 
 marketRouter.get("/:storeId/status", async (req, res) => {
-  const sources = await shopifySources(req.params.storeId);
-  res.json({ job: marketJob(req.params.storeId), shopifySourceCount: sources.length });
+  const [shopify, paid, firecrawl] = await Promise.all([
+    shopifySources(req.params.storeId),
+    paidSources(req.params.storeId),
+    firecrawlStatus(),
+  ]);
+  res.json({
+    job: marketJob(req.params.storeId),
+    shopifySourceCount: shopify.length,
+    paidSourceCount: paid.length,
+    firecrawl,
+  });
 });
 
-const checkSchema = z.object({ productIds: z.array(z.string().min(1)).min(1).max(500).optional() });
+const checkSchema = z.object({
+  productIds: z.array(z.string().min(1)).min(1).max(500).optional(),
+  paid: z.enum(["confirm", "skip"]).optional(),
+});
 
 // Only ever started by a person: all products (no productIds) or the ones picked.
 marketRouter.post("/:storeId/check", async (req, res) => {
   const parsed = checkSchema.safeParse(req.body ?? {});
   if (!parsed.success) return res.status(400).json({ error: "Невалиден списък с продукти." });
   try {
-    const job = await startMarketCheck(req.params.storeId, await actorName(req.userId), parsed.data.productIds);
-    res.json({ ok: true, job });
+    const result = await startMarketCheck(
+      req.params.storeId,
+      await actorName(req.userId),
+      parsed.data.productIds,
+      parsed.data.paid
+    );
+    // A paid check that is big (or over the cap) waits for a person to confirm what it costs.
+    if ("needsConfirm" in result) return res.json({ ok: false, ...result });
+    res.json({ ok: true, job: result });
   } catch (err) {
     if (err instanceof MarketBusyError) return res.status(409).json({ error: err.message });
     if (err instanceof MarketError) return res.status(400).json({ error: err.message });

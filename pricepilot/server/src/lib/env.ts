@@ -23,4 +23,14 @@ export const env = {
   googleClientId: process.env.GOOGLE_CLIENT_ID ?? null,
   googleClientSecret: process.env.GOOGLE_CLIENT_SECRET ?? null,
   googleRefreshToken: process.env.GOOGLE_REFRESH_TOKEN ?? null,
+  // Market check, step 2 (paid): sites not on Shopify read through
+  // Firecrawl. No key = those sources just report it, nothing breaks.
+  firecrawlApiKey: process.env.FIRECRAWL_API_KEY ?? null,
+  // Hard monthly ceiling we never cross, counted from our own FirecrawlCall
+  // log (default = Firecrawl's free plan).
+  firecrawlMonthlyCredits: Number(process.env.FIRECRAWL_MONTHLY_CREDITS ?? 1000),
+  // A check estimated above this many credits asks for a confirmation first.
+  firecrawlConfirmAbove: Number(process.env.FIRECRAWL_CONFIRM_ABOVE ?? 25),
+  // Pause between paid requests — 6.5s keeps under the free plan's 10/min.
+  firecrawlMinIntervalMs: Number(process.env.FIRECRAWL_MIN_INTERVAL_MS ?? 6500),
 };

@@ -26,7 +26,7 @@ export interface AuditLogEntry {
 
 export type PricingStrategy = "undercut_min" | "match_min" | "undercut_avg";
 export type PricingProfile = "competitor" | "cod_formula";
-export type SourceType = "shopify_json" | "scrape" | "manual_import" | "jeftinije_hr" | "notino_hr";
+export type SourceType = "shopify_json" | "scrape" | "manual_import" | "jeftinije_hr" | "notino_hr" | "firecrawl";
 export type RowFlag = "above-market" | "competitive" | "below-market" | "below-floor" | "no-data";
 
 export interface Group {
@@ -118,6 +118,9 @@ export interface Source {
   currency: string | null;
   active: boolean;
   autoRefresh: boolean;
+  // firecrawl sources only: fall back to Firecrawl's AI extraction (+5
+  // credits a page) when a page has no structured product data.
+  aiExtract?: boolean;
   lastRefreshedAt: string | null;
   lastTriggeredBy: string | null;
   lastMatchedCount: number | null;
@@ -435,9 +438,31 @@ export interface MarketJob {
   message: string; // Bulgarian, ready to show
   errors: string[];
   report: { offersRead: number; matched: number; otherSize: number; unmatched: number } | null;
+  creditsUsed?: number; // Firecrawl credits this check spent
+}
+
+export interface FirecrawlStatus {
+  configured: boolean;
+  used: number;
+  cap: number;
+  confirmAbove: number;
 }
 
 export interface MarketStatus {
   job: MarketJob | null;
   shopifySourceCount: number;
+  paidSourceCount?: number;
+  firecrawl?: FirecrawlStatus;
 }
+
+// What POST /market/:storeId/check answers when paid (Firecrawl) sources
+// are involved and the server wants a yes first.
+export interface MarketNeedsConfirm {
+  ok: false;
+  needsConfirm: true;
+  estimate: { credits: number; sources: { label: string; credits: number }[] };
+  month: { used: number; cap: number; remaining: number };
+  warning: string | null;
+}
+
+export type MarketCheckResponse = { ok: true; job: MarketJob } | MarketNeedsConfirm;

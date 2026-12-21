@@ -169,6 +169,9 @@ model Source {
   // crawl is heavy enough that someone should decide when it runs, not a
   // timer — but any source can opt out the same way.
   autoRefresh       Boolean @default(true)
+  // firecrawl sources only: when a page has no structured product data,
+  // ask Firecrawl's AI to read it (+4 credits a page). Off by default.
+  aiExtract         Boolean @default(false)
 
   lastRefreshedAt     DateTime?
   // Who clicked "Refresh now" — null when the scheduler triggered it
@@ -668,4 +671,20 @@ model Campaign {
   publishLogs PublishLog[]
 
   @@index([storeId, status])
+}
+
+// One row per paid Firecrawl request (market check, step 2) — the monthly
+// cap and the "this month: X of Y credits" line are summed from here, so
+// we never rely on Firecrawl's own counter alone.
+model FirecrawlCall {
+  id        String   @id @default(cuid())
+  storeId   String?
+  sourceId  String?
+  url       String
+  credits   Int
+  status    String // ok | error
+  error     String?
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
 }

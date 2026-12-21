@@ -93,12 +93,28 @@ page — that's for authenticating the Shopify CLI in CI/CD pipelines
 
 ## Sources
 
-Up to 4 per store.
+Up to 10 per store.
 
 - **`shopify_json`** — the competitor runs Shopify too. Added by its
   address only (e.g. `dekant.hr`): `meta.json` proves it's a Shopify shop
   and gives its currency. Read for free from its public storefront, no key,
   and **only by hand** — never by the scheduler (see "Market check" below).
+- **`firecrawl`** — a site not on Shopify (a shop or a comparison site),
+  read through Firecrawl — **paid**. Configured with a search URL template
+  (`{QUERY}` = brand + name words, e.g. `https://www.zivada.hr/hledat/?q={QUERY}`,
+  or `{EAN}`). Per product: the search page (1 credit), once more by name
+  only if it found nothing (1), and the matched product's own page (1) when
+  the listing has no sizes — so up to 3 credits; offers are read from the
+  site's own schema.org data (Product, ProductGroup variants, ItemList,
+  AggregateOffer), matched with the same rules as Shopify competitors. With
+  „AI разчитане“ on, a page with no such data is read by Firecrawl's AI
+  (+4 credits). Only from the market check, never „Обнови сега“ or the
+  scheduler. Env: `FIRECRAWL_API_KEY` (Render only, never in the repo),
+  `FIRECRAWL_MONTHLY_CREDITS` (default 1000 — our own hard ceiling, counted
+  from the `FirecrawlCall` log, checked before every request),
+  `FIRECRAWL_CONFIRM_ABOVE` (default 25 — a bigger check shows its estimate
+  and waits for „Продължи“ / „Само безплатните“), `FIRECRAWL_MIN_INTERVAL_MS`
+  (default 6500 — the free plan's 10 requests a minute).
 - **`scrape`** — anything else: for each of *our* products, requests a
   templated search URL (`{EAN}`, or `{QUERY}` = brand+name if no barcode)
   via a real headless Chromium (plain HTTP requests get blocked outright by

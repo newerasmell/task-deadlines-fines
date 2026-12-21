@@ -58,6 +58,13 @@ services:
         value: file:/data/pricepilot.db
       - key: NODE_ENV
         value: production
+      # Market check step 2 (paid sites via Firecrawl): the key is set by
+      # hand in Render's dashboard, never here. Without it those sources
+      # just say so. See README → Sources → firecrawl for the other knobs.
+      - key: FIRECRAWL_API_KEY
+        sync: false
+      - key: FIRECRAWL_MONTHLY_CREDITS
+        value: "1000"
       - key: PLAYWRIGHT_BROWSERS_PATH
         value: "0" # must match at both install time (buildCommand) and launch time (here)
       # CORS_ORIGIN intentionally left unset: in production the same Express
