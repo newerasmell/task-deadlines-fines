@@ -13,9 +13,9 @@ import { buildFallbackMatchKey, normalizeBarcode } from "../lib/textNormalize";
 import { refreshJeftinijeSource } from "./jeftinijeSource";
 import { refreshNotinoSource } from "./notinoSource";
 import { resolveMatchesForStore } from "./matching";
+import { readShopifySource } from "./marketCheck";
 
 const DEGRADE_AFTER_FAILURES = 3;
-const MAX_JSON_PAGES = 40; // 40 * 250 = 10,000 products cap, generous for a pilot
 const PRIORITY_TOP_N_BY_VALUE = 20;
 const ROTATION_BUCKETS = 7; // non-priority products cycle across ~a week of daily runs
 
@@ -65,57 +65,6 @@ async function upsertScrapeAttempt(params: {
     create: { sourceId, productId, ...rest, attemptedAt: new Date() },
     update: { ...rest, attemptedAt: new Date() },
   });
-}
-
-interface ShopifyJsonVariant {
-  id: number;
-  sku: string | null;
-  price: string;
-  compare_at_price: string | null;
-  barcode?: string | null;
-}
-interface ShopifyJsonProduct {
-  id: number;
-  title: string;
-  vendor: string | null;
-  variants: ShopifyJsonVariant[];
-}
-
-async function refreshShopifyJsonSource(store: Store, source: Source): Promise<number> {
-  let matched = 0;
-  for (let page = 1; page <= MAX_JSON_PAGES; page++) {
-    const url = `${source.baseUrl.replace(/\/$/, "")}/products.json?limit=250&page=${page}`;
-    const body = await politeGet(url);
-    const parsed = JSON.parse(body) as { products: ShopifyJsonProduct[] };
-    if (!parsed.products || parsed.products.length === 0) break;
-
-    for (const product of parsed.products) {
-      for (const variant of product.variants) {
-        const price = Number(variant.price);
-        if (Number.isNaN(price)) continue;
-        const matchKey = variant.barcode
-          ? normalizeBarcode(variant.barcode)
-          : buildFallbackMatchKey(product.vendor, product.title);
-
-        await upsertCompetitorPrice({
-          sourceId: source.id,
-          productId: null, // resolved in bulk by resolveMatchesForStore afterward
-          matchKey,
-          competitorTitle: product.title,
-          competitorSku: variant.sku,
-          competitorBarcode: variant.barcode ?? null,
-          price,
-          currency: source.currency ?? store.currency,
-          url: `${source.baseUrl.replace(/\/$/, "")}/products/${product.id}`,
-          isManual: false,
-        });
-        matched++;
-      }
-    }
-
-    if (parsed.products.length < 250) break;
-  }
-  return matched;
 }
 
 function pickScrapeTargets(products: Product[]): Product[] {
@@ -345,7 +294,8 @@ export async function refreshSource(
     try {
       let matched: number;
       if (source.type === "shopify_json") {
-        matched = await refreshShopifyJsonSource(source.store, source);
+        // Same whole-catalog read and matching as „Провери пазара за всички“.
+        matched = (await readShopifySource(source.store, source)).matched;
       } else if (source.type === "jeftinije_hr") {
         matched = (await refreshJeftinijeSource(source.store, source)).matched;
       } else if (source.type === "notino_hr") {

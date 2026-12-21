@@ -579,9 +579,9 @@ function SourceForm({
   // if they genuinely want it on.
   function handleTypeChange(next: SourceType) {
     setType(next);
-    if (next === "jeftinije_hr" || next === "notino_hr") {
+    if (next === "jeftinije_hr" || next === "notino_hr" || next === "shopify_json") {
       setAutoRefresh(false);
-      if (!baseUrl) setBaseUrl(next === "jeftinije_hr" ? "https://www.jeftinije.hr" : "https://www.notino.hr");
+      if (!baseUrl && next !== "shopify_json") setBaseUrl(next === "jeftinije_hr" ? "https://www.jeftinije.hr" : "https://www.notino.hr");
     } else if (!isEdit) {
       setAutoRefresh(true);
     }
@@ -599,15 +599,27 @@ function SourceForm({
         baseUrl,
         searchUrlTemplate:
           type === "shopify_json" || type === "jeftinije_hr" || type === "notino_hr" ? null : searchUrlTemplate || null,
-        currency: currency.trim() || null,
+        // A Shopify shop's currency comes from its own meta.json (the
+        // server fills it), and it's only ever checked by hand.
+        ...(type === "shopify_json" ? {} : { currency: currency.trim() || null }),
         active,
-        autoRefresh,
+        autoRefresh: type === "shopify_json" ? false : autoRefresh,
       };
       if (isEdit) await api(`/sources/${source!.id}`, { method: "PATCH", body: JSON.stringify(body) });
       else await api("/sources", { method: "POST", body: JSON.stringify(body) });
       onDone();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("Грешка"));
+      // api() JSON-stringifies the server's `error`: a plain string message
+      // (e.g. "not a Shopify shop") arrives wrapped in quotes.
+      let message = err instanceof Error ? err.message : t("Грешка");
+      if (message.startsWith('"') && message.endsWith('"')) {
+        try {
+          message = JSON.parse(message) as string;
+        } catch {
+          /* keep as is */
+        }
+      }
+      setError(message);
     } finally {
       setSubmitting(false);
     }
@@ -641,10 +653,18 @@ function SourceForm({
         <input
           value={baseUrl}
           onChange={(e) => setBaseUrl(e.target.value)}
-          placeholder={type === "shopify_json" ? "https://competitor.com" : "https://competitor.com"}
+          placeholder={type === "shopify_json" ? "dekant.hr" : "https://competitor.com"}
           required
         />
       </label>
+      {type === "shopify_json" && (
+        <p className="muted small" style={{ margin: 0 }}>
+          {t(
+            "Само адресът на магазина. Проверява се дали е Shopify; валутата се взима сама. Проверките се пускат само ръчно от „Ценообразуване“."
+          )}
+        </p>
+      )}
+      {type !== "shopify_json" && (
       <label>
         {t("Валута на източника")}{" "}
         <span className="muted">{t("(незадължително — оставете празно, ако конкурентът е в същата валута като магазина)")}</span>
@@ -656,6 +676,7 @@ function SourceForm({
           style={{ textTransform: "uppercase" }}
         />
       </label>
+      )}
       {(type === "scrape" || type === "manual_import") && (
         <label>
           {t("Шаблон за URL за търсене")}{" "}
@@ -685,10 +706,12 @@ function SourceForm({
         <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} />
         {t("Активен")}
       </label>
-      <label style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-        <input type="checkbox" checked={autoRefresh} onChange={(e) => setAutoRefresh(e.target.checked)} />
-        {t('Автоматично обновяване на всеки 24ч (без отметка = само при натискане на "Обнови сега")')}
-      </label>
+      {type !== "shopify_json" && (
+        <label style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          <input type="checkbox" checked={autoRefresh} onChange={(e) => setAutoRefresh(e.target.checked)} />
+          {t('Автоматично обновяване на всеки 24ч (без отметка = само при натискане на "Обнови сега")')}
+        </label>
+      )}
       {error && <div className="error-text">{error}</div>}
       <div className="form-row">
         <button type="submit" disabled={submitting}>

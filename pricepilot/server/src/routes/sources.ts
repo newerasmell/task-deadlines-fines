@@ -2,6 +2,8 @@ import { parse } from "csv-parse/sync";
 import { Router } from "express";
 import { z } from "zod";
 import { logAudit } from "../lib/audit";
+import { domainOf, MarketError } from "../lib/marketMatch";
+import { shopInfo } from "../services/shopifyShop";
 import { extractMlFromTitle } from "../lib/htmlPriceParser";
 import { prisma } from "../lib/prisma";
 import {
@@ -60,6 +62,21 @@ const createSchema = z.object({
   autoRefresh: z.boolean().optional(),
 });
 
+// A Shopify competitor is just its address: check it's really a Shopify
+// shop (meta.json), keep https://<domain>, take the currency from the shop,
+// and never refresh it on a timer — market checks are started by hand.
+async function shopifyFields(baseUrl: string, storeId: string) {
+  const domain = domainOf(baseUrl);
+  const info = await shopInfo(domain);
+  const store = await prisma.store.findUnique({ where: { id: storeId }, select: { currency: true } });
+  return {
+    baseUrl: `https://${domain}`,
+    currency: store && info.currency !== store.currency ? info.currency : null,
+    autoRefresh: false,
+    searchUrlTemplate: null,
+  };
+}
+
 sourcesRouter.post("/", async (req, res) => {
   const parsed = createSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
@@ -70,7 +87,16 @@ sourcesRouter.post("/", async (req, res) => {
   }
 
   const autoRefresh = parsed.data.autoRefresh ?? (parsed.data.type !== "jeftinije_hr" && parsed.data.type !== "notino_hr");
-  const source = await prisma.source.create({ data: { ...parsed.data, autoRefresh } });
+  let data = { ...parsed.data, autoRefresh };
+  if (data.type === "shopify_json") {
+    try {
+      data = { ...data, ...(await shopifyFields(data.baseUrl, data.storeId)) };
+    } catch (err) {
+      if (err instanceof MarketError) return res.status(400).json({ error: err.message });
+      throw err;
+    }
+  }
+  const source = await prisma.source.create({ data });
   await logAudit(req.userId!, "SOURCE_CREATED", "Source", source.id, `Added source ${source.label} (${source.type})`);
   res.status(201).json(source);
 });
@@ -92,6 +118,17 @@ sourcesRouter.patch("/:id", async (req, res) => {
 
   const existing = await prisma.source.findUnique({ where: { id: req.params.id } });
   if (!existing) return res.status(404).json({ error: "Source not found" });
+
+  if ((parsed.data.type ?? existing.type) === "shopify_json" && ("type" in parsed.data || "baseUrl" in parsed.data)) {
+    try {
+      Object.assign(parsed.data, await shopifyFields(parsed.data.baseUrl ?? existing.baseUrl, existing.storeId));
+    } catch (err) {
+      if (err instanceof MarketError) return res.status(400).json({ error: err.message });
+      throw err;
+    }
+  } else if ((parsed.data.type ?? existing.type) === "shopify_json") {
+    parsed.data.autoRefresh = false; // only by hand
+  }
 
   const identityChanged = IDENTITY_FIELDS.some(
     (field) => field in parsed.data && parsed.data[field] !== existing[field]

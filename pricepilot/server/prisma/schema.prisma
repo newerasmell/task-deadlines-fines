@@ -496,6 +496,20 @@ model CompetitorPrice {
   url               String?
   isManual          Boolean @default(false) // entered by hand on the Pricing Table for a product no automated source found, vs. written by a scraper/CSV import
 
+  // Set only by the Shopify market check (shopify_json sources, see
+  // services/marketCheck.ts), where matching happens while reading — our
+  // product it decided this offer is (EAN or same name and size). The
+  // generic resolver keeps it unless a manual binding says otherwise.
+  autoProductId     String?
+  // Comma-joined local Product ids this offer is the same perfume for, but
+  // in another size — only a price-per-ml reference, never in the formula.
+  relatedProductIds String?
+  matchHow          String? // ean | same | other_size (null for other source types)
+  ml                Float?
+  tester            Boolean @default(false)
+  // Out-of-stock offers are shown but kept out of the formula.
+  available         Boolean @default(true)
+
   fetchedAt DateTime @default(now())
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

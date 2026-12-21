@@ -17,6 +17,7 @@ import { codConfigRouter } from "./routes/codConfig";
 import { costsRouter } from "./routes/costs";
 import { crossStorePricingRouter } from "./routes/crossStorePricing";
 import { groupsRouter } from "./routes/groups";
+import { marketRouter } from "./routes/market";
 import { pricingRouter } from "./routes/pricing";
 import { publishRouter } from "./routes/publish";
 import { publishLogRouter } from "./routes/publishLog";
@@ -61,6 +62,7 @@ export function createApp() {
   app.use("/api/publish", requireAuth, publishRouter);
   app.use("/api/publish-log", requireAuth, publishLogRouter);
   app.use("/api/unmatched", requireAuth, unmatchedRouter);
+  app.use("/api/market", requireAuth, marketRouter);
   app.use("/api/costs", requireAuth, costsRouter);
   app.use("/api/cross-store-pricing", requireAuth, crossStorePricingRouter);
   app.use("/api/cod-config", requireAuth, codConfigRouter);

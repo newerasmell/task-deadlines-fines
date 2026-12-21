@@ -198,7 +198,15 @@ export interface SourcePriceCell {
   fetchedAt: string;
   stale: boolean;
   isManual: boolean;
+  // Shopify-shop sources only: false = the competitor shows it out of stock
+  // (kept visible, but left out of the formula). Absent/true otherwise.
+  available?: boolean;
+  // How a Shopify-shop offer was matched to this product; null/absent for
+  // other source types.
+  matchHow?: MatchHow | null;
 }
+
+export type MatchHow = "ean" | "same" | "other_size";
 
 export interface PricingRow {
   productId: string;
@@ -242,10 +250,15 @@ export interface PricingRow {
   saleDiscountPct?: number | null; // 30-35, placed by the brand's coefficient — null unless saleDiscountApplied
   salePreDiscountPrice?: number | null; // `suggested` before the SALE cut (the normal formula/markdown price) — null unless saleDiscountApplied
   activatedAt: string | null; // when this variant was first synced ACTIVE in Shopify — null if never observed active
+  // Our size in ml (from the variant/product title), and a reference price
+  // for it from competitor offers in OTHER sizes (median price per ml, in
+  // store currency) — only a reference, never part of the formula.
+  ourMl?: number | null;
+  perMl?: { price: number; count: number } | null;
 }
 
 export interface PricingTableResponse {
-  sources: { id: string; label: string; active: boolean; degraded: boolean; lastRefreshedAt: string | null }[];
+  sources: { id: string; label: string; active: boolean; degraded: boolean; lastRefreshedAt: string | null; type?: string }[];
   categories: { id: string; title: string }[];
   rows: PricingRow[];
   formula: CodFormulaInfo | null;
@@ -408,4 +421,23 @@ export interface SetTagResult {
   productId: string;
   status: "SUCCESS" | "ERROR";
   errorMessage?: string;
+}
+
+// Competitors' prices from Shopify shops, checked by hand only (see
+// server routes/market.ts).
+export interface MarketJob {
+  kind: "all" | "selected";
+  running: boolean;
+  startedAt: string;
+  finishedAt: string | null;
+  done: number;
+  total: number;
+  message: string; // Bulgarian, ready to show
+  errors: string[];
+  report: { offersRead: number; matched: number; otherSize: number; unmatched: number } | null;
+}
+
+export interface MarketStatus {
+  job: MarketJob | null;
+  shopifySourceCount: number;
 }

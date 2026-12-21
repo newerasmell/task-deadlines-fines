@@ -48,7 +48,8 @@ export async function resolveMatchesForStore(storeId: string): Promise<void> {
     const manual = manualByKey.get(`${cp.sourceId}|${cp.matchKey}`);
     const barcodeMatch = /^\d{6,14}$/.test(cp.matchKey) ? byBarcode.get(cp.matchKey) : undefined;
     const fallbackMatch = byFallback.get(cp.matchKey);
-    const resolvedProductId = manual ?? barcodeMatch ?? fallbackMatch ?? null;
+    // autoProductId: the Shopify market check already matched this offer while reading it (marketCheck.ts).
+    const resolvedProductId = manual ?? cp.autoProductId ?? barcodeMatch ?? fallbackMatch ?? null;
 
     if (resolvedProductId !== cp.productId) {
       await prisma.competitorPrice.update({ where: { id: cp.id }, data: { productId: resolvedProductId } });

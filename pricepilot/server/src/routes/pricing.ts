@@ -4,6 +4,7 @@ import { prisma } from "../lib/prisma";
 import { env } from "../lib/env";
 import { getRatesTo } from "../lib/exchangeRates";
 import { computeSuggestion } from "../services/suggestionEngine";
+import { mlOf, perMlPrice } from "../lib/marketMatch";
 import {
   applySaleDiscount,
   computeK,
@@ -65,10 +66,30 @@ pricingRouter.get("/:storeId", async (req, res) => {
   const competitorPrices = await prisma.competitorPrice.findMany({
     where: { sourceId: { in: sources.map((s) => s.id) }, productId: { in: products.map((p) => p.id) } },
   });
+  // Shopify market check: the same perfume in other sizes — only a
+  // price-per-ml reference for a row with no same-size offer.
+  const otherSizeOffers = await prisma.competitorPrice.findMany({
+    where: { sourceId: { in: [...activeSourceIds] }, relatedProductIds: { not: null }, available: true },
+  });
+  const otherSizeByProduct = new Map<string, typeof otherSizeOffers>();
+  for (const cp of otherSizeOffers) {
+    for (const id of (cp.relatedProductIds ?? "").split(",")) {
+      if (id) otherSizeByProduct.set(id, [...(otherSizeByProduct.get(id) ?? []), cp]);
+    }
+  }
 
   // One rate lookup per distinct non-EUR currency actually present (the
   // store's own currency plus every competitor currency), not one per cell.
-  const eurRates = await getRatesTo([store.currency, ...competitorPrices.map((cp) => cp.currency)], "EUR");
+  const eurRates = await getRatesTo(
+    [store.currency, ...competitorPrices.map((cp) => cp.currency), ...otherSizeOffers.map((cp) => cp.currency)],
+    "EUR"
+  );
+  const toStoreCurrency = (price: number, currency: string): number | null => {
+    if (currency === store.currency) return price;
+    const from = currency === "EUR" ? 1 : eurRates.get(currency);
+    const to = store.currency === "EUR" ? 1 : eurRates.get(store.currency);
+    return from != null && to != null ? (price * from) / to : null;
+  };
   const storeCurrencyEurRate = store.currency !== "EUR" ? eurRates.get(store.currency) ?? null : null;
 
   const costBySkuOrEan = new Map(costs.map((c) => [c.skuOrEan, c.cost]));
@@ -89,8 +110,20 @@ pricingRouter.get("/:storeId", async (req, res) => {
   };
 
   const rows = products.map((product) => {
-    const matches = compByProduct.get(product.id) ?? [];
-    const activeMatches = matches.filter((m) => activeSourceIds.has(m.sourceId));
+    // One offer per source: the cheapest in stock (a source can list the
+    // same product twice); out-of-stock offers are shown but not priced on.
+    const matches = [...(compByProduct.get(product.id) ?? [])].sort(
+      (a, b) => Number(b.available) - Number(a.available) || a.price - b.price
+    );
+    const firstPerSource = new Map<string, (typeof matches)[number]>();
+    for (const m of matches) if (!firstPerSource.has(m.sourceId)) firstPerSource.set(m.sourceId, m);
+    const activeMatches = [...firstPerSource.values()].filter((m) => activeSourceIds.has(m.sourceId) && m.available);
+
+    const ourMl = mlOf(product.variantTitle) ?? mlOf(product.title);
+    const perMlOffers = [...(otherSizeByProduct.get(product.id) ?? []), ...matches.filter((m) => activeSourceIds.has(m.sourceId))]
+      .map((m) => ({ ml: m.ml, available: m.available, price: toStoreCurrency(m.price, m.currency) }))
+      .filter((o): o is { ml: number | null; available: boolean; price: number } => o.price != null);
+    const perMl = perMlPrice(ourMl, perMlOffers);
     const cost =
       (product.sku ? costBySkuOrEan.get(product.sku) : undefined) ??
       (product.barcode ? costBySkuOrEan.get(product.barcode) : undefined) ??
@@ -114,9 +147,11 @@ pricingRouter.get("/:storeId", async (req, res) => {
         fetchedAt: string;
         stale: boolean;
         isManual: boolean;
+        available: boolean;
+        matchHow: string | null;
       }
     > = {};
-    for (const m of matches) {
+    for (const m of firstPerSource.values()) {
       const rate = m.currency !== "EUR" ? eurRates.get(m.currency) ?? null : null;
       sourcePrices[m.sourceId] = {
         price: m.price,
@@ -126,6 +161,8 @@ pricingRouter.get("/:storeId", async (req, res) => {
         fetchedAt: m.fetchedAt.toISOString(),
         stale: now - m.fetchedAt.getTime() > STALE_AFTER_MS,
         isManual: m.isManual,
+        available: m.available,
+        matchHow: m.matchHow,
       };
     }
 
@@ -160,11 +197,13 @@ pricingRouter.get("/:storeId", async (req, res) => {
       floor: suggestion.floor,
       flag: suggestion.flag,
       activatedAt: product.activatedAt ? product.activatedAt.toISOString() : null,
+      ourMl,
+      perMl,
     };
   });
 
   res.json({
-    sources: sources.map((s) => ({ id: s.id, label: s.label, active: s.active, degraded: s.degraded, lastRefreshedAt: s.lastRefreshedAt })),
+    sources: sources.map((s) => ({ id: s.id, label: s.label, type: s.type, active: s.active, degraded: s.degraded, lastRefreshedAt: s.lastRefreshedAt })),
     categories,
     rows,
     formula: null,

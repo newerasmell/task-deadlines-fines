@@ -95,9 +95,10 @@ page — that's for authenticating the Shopify CLI in CI/CD pipelines
 
 Up to 4 per store.
 
-- **`shopify_json`** — the competitor runs Shopify too: paginates their
-  public `/products.json` endpoint (no auth needed, no admin token). Fast,
-  matches near-100% on EAN. Prefer this whenever the competitor qualifies.
+- **`shopify_json`** — the competitor runs Shopify too. Added by its
+  address only (e.g. `dekant.hr`): `meta.json` proves it's a Shopify shop
+  and gives its currency. Read for free from its public storefront, no key,
+  and **only by hand** — never by the scheduler (see "Market check" below).
 - **`scrape`** — anything else: for each of *our* products, requests a
   templated search URL (`{EAN}`, or `{QUERY}` = brand+name if no barcode)
   via a real headless Chromium (plain HTTP requests get blocked outright by
@@ -136,13 +137,33 @@ Up to 4 per store.
   (`manual_import` templates always list the full catalog — there's no
   automated request budget to ration there.)
 
-## Matching (shopify_json sources only)
+## Market check (shopify_json sources)
 
-1. Exact EAN/barcode match.
-2. Fallback: normalized `brand + name` text with the `ml` token pulled out
-   and required to match exactly (`src/lib/textNormalize.ts`).
-3. A manual binding in the Unmatched tab always overrides both, permanently
-   (until removed), for that source+product pair.
+Started only by a person, from Pricing: „Провери пазара за всички“ reads
+each active Shopify competitor's whole catalog (`products.json`, 250 a
+page — no barcodes there) and replaces that source's offers with it;
+„Провери пазара за избраните“ and „Провери“ on a row ask each competitor's
+own search (`search/suggest.json`) for those products and read every hit's
+page (`/products/<handle>.js`, prices in cents, with barcodes). „Обнови
+сега“ on a Shopify source does the same as the whole-catalog read.
+
+Matching (`src/lib/marketMatch.ts`, tests in `marketMatch.test.ts`, run
+`npm test`): EAN when both sides have it; otherwise brand (one word of it is
+enough: „Dior“ ↔ „Christian Dior“), the very same name words (an extra word
+like „for Her“ or „Gift Set“ is another product), no clash of concentration
+(„Cologne“ counts: „Aventus Cologne“ is not „Aventus“), same tester flag and
+size. Greek/Cyrillic words and decant/size/marketing words don't count. When
+a shop has both a title naming exactly our concentration and a bare one
+(„Dior Homme Parfum“ / „Dior Homme“), the bare one is left out. A manual
+binding in Unmatched always wins.
+
+The formula uses only same-size, in-stock offers (one per source, the
+cheapest). The same perfume in other sizes gives a reference only — our ml ×
+the median price per ml, decants/minis (≤ 25 ml) apart from full bottles —
+shown as „≈“ in the Min column when there's no same-size offer.
+
+Other source types still match by exact EAN, then normalized `brand + name`
+with the `ml` token required to match (`src/lib/textNormalize.ts`).
 
 ## Costs import
 

@@ -296,6 +296,41 @@ button.small-btn {
   font-size: 0.85rem;
 }
 
+/* Competitors' prices check (Pricing page) — status of a running/finished check. */
+.market-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border-radius: 6px;
+  border-left: 3px solid var(--primary);
+  background: var(--info-bg);
+  font-size: 0.9rem;
+}
+.market-banner ul {
+  margin: 2px 0;
+  padding-left: 18px;
+}
+.market-banner > button {
+  align-self: flex-start;
+}
+.market-banner-success {
+  border-left-color: var(--success);
+  background: var(--success-bg);
+}
+.market-banner-warning {
+  border-left-color: var(--amber);
+  background: var(--amber-bg);
+}
+.market-banner-error {
+  flex-direction: row;
+  align-items: center;
+  border-left-color: var(--danger);
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
 .filters-bar {
   display: flex;
   gap: 10px;

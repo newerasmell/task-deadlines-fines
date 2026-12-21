@@ -1,12 +1,14 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import { Link } from "react-router-dom";
-import { api } from "../api/client";
+import { ApiError, api } from "../api/client";
 import type {
   CodBracketInput,
   CodFormulaInfo,
   CodFormulaMode,
   CodScenarioInput,
+  MarketStatus,
+  MatchHow,
   PricingRow,
   PricingTableResponse,
   PublishResultItem,
@@ -21,6 +23,29 @@ import { EurNote, Money, MoneyRange, eurEquivalent, fmtMoney, fmtMoneyEurInline,
 // round-to-whole-unit (1/5/10), and large-face-value currencies like HUF,
 // where a "clean" price moves in hundreds/thousands.
 const ROUND_STEP_OPTIONS = [0.1, 0.5, 1, 5, 10, 50, 100, 200, 500, 1000, 5000, 10000];
+
+const MATCH_HOW_LABELS: Record<MatchHow, string> = {
+  ean: "съвпадение по EAN",
+  same: "съвпадение по име и обем",
+  other_size: "същото име, друг обем",
+};
+
+// The api() helper JSON-stringifies the server's `error` field, so a plain
+// string message arrives wrapped in quotes — unwrap it for display.
+function apiErrorText(err: unknown, fallback: string): string {
+  if (!(err instanceof Error)) return fallback;
+  const msg = err.message;
+  if (msg.startsWith('"') && msg.endsWith('"')) {
+    try {
+      return JSON.parse(msg) as string;
+    } catch {
+      return msg;
+    }
+  }
+  return msg;
+}
+
+const MARKET_POLL_MS = 2000;
 
 const FLAG_LABELS: Record<RowFlag, string> = {
   "above-market": "Над пазара",
@@ -185,6 +210,15 @@ export function PricingTable() {
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
   const [groupBulkValue, setGroupBulkValue] = useState<Map<string, string>>(new Map());
 
+  // Competitors' prices from Shopify shops — checked only when someone
+  // clicks (all / selected / one row), never on a timer. The job runs on the
+  // server; this polls its status while it's running.
+  const [market, setMarket] = useState<MarketStatus | null>(null);
+  const [marketError, setMarketError] = useState<string | null>(null);
+  const [marketStarting, setMarketStarting] = useState(false);
+  const [marketDismissed, setMarketDismissed] = useState(false);
+  const marketRunning = Boolean(market?.job?.running);
+
   async function refresh() {
     if (!currentStore) return;
     setError(null);
@@ -203,6 +237,60 @@ export function PricingTable() {
     refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentStore?.id]);
+
+  async function loadMarketStatus(): Promise<MarketStatus | null> {
+    if (!currentStore || currentStore.pricingProfile === "cod_formula") return null;
+    try {
+      const res = await api<MarketStatus>(`/market/${currentStore.id}/status`);
+      setMarket(res);
+      return res;
+    } catch {
+      return null; // the status is a nicety — the table works without it
+    }
+  }
+
+  useEffect(() => {
+    setMarket(null);
+    setMarketError(null);
+    loadMarketStatus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentStore?.id]);
+
+  // Poll while a check runs; once it's done, reload the table so the new
+  // competitor prices show up.
+  useEffect(() => {
+    if (!marketRunning) return;
+    const timer = setInterval(async () => {
+      const res = await loadMarketStatus();
+      if (res && !res.job?.running) {
+        clearInterval(timer);
+        refresh();
+      }
+    }, MARKET_POLL_MS);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [marketRunning, currentStore?.id]);
+
+  async function startMarketCheck(productIds?: string[]) {
+    if (!currentStore) return;
+    setMarketError(null);
+    setMarketDismissed(false);
+    setMarketStarting(true);
+    try {
+      await api(`/market/${currentStore.id}/check`, {
+        method: "POST",
+        body: JSON.stringify(productIds ? { productIds } : {}),
+      });
+    } catch (err) {
+      // 409: one is already running — just show that one's progress.
+      if (!(err instanceof ApiError && err.status === 409)) {
+        setMarketError(apiErrorText(err, t("Проверката не можа да започне.")));
+      }
+    } finally {
+      setMarketStarting(false);
+      await loadMarketStatus();
+    }
+  }
 
   useEffect(() => {
     localStorage.setItem("pp.skipSingleConfirm", skipSingleConfirm ? "1" : "0");
@@ -677,15 +765,31 @@ export function PricingTable() {
     }
     if (cell) {
       const showConverted = cell.currency !== "EUR" && cell.eurPrice != null;
+      const outOfStock = cell.available === false;
+      const tooltip = [
+        cell.matchHow ? t(MATCH_HOW_LABELS[cell.matchHow]) : null,
+        outOfStock ? t("Конкурентът го показва без наличност — не влиза във формулата") : null,
+        cell.url,
+      ]
+        .filter(Boolean)
+        .join(" · ");
       return (
         <>
-          <a href={cell.url ?? undefined} target="_blank" rel="noreferrer" title={cell.url ?? undefined}>
+          <a
+            href={cell.url ?? undefined}
+            target="_blank"
+            rel="noreferrer"
+            title={tooltip || undefined}
+            className={outOfStock ? "muted" : undefined}
+            style={outOfStock ? { textDecoration: "line-through" } : undefined}
+          >
             {showConverted && <EurNote text={fmtMoney(cell.eurPrice, "EUR")} />}
             {fmtMoney(cell.price, cell.currency)}
             <div className="small">
               {fmtFreshness(cell.fetchedAt, t)} {cell.stale && "⚠️"}
             </div>
           </a>
+          {outOfStock && <div className="small muted">{t("няма наличност")}</div>}
           {cell.isManual && (
             <div className="manual-badge-row">
               <span className="badge manual-badge" title={t("Въведено ръчно, не от автоматичен източник")}>
@@ -710,6 +814,20 @@ export function PricingTable() {
     );
   }
 
+  function renderMinCell(row: PricingRow) {
+    if (row.minComp == null && row.perMl) {
+      return (
+        <span
+          className="muted"
+          title={t("Ориентир по цена за ml от {count} оферти в друг размер — не влиза във формулата", { count: row.perMl.count })}
+        >
+          ≈ <Money value={row.perMl.price} currency={currentStore!.currency} eurRate={data!.storeCurrencyEurRate} />
+        </span>
+      );
+    }
+    return <Money value={row.minComp} currency={currentStore!.currency} eurRate={data!.storeCurrencyEurRate} />;
+  }
+
   function renderActions(row: PricingRow, status: RowStatus, suggestedValue: number | null) {
     return (
       <>
@@ -719,6 +837,16 @@ export function PricingTable() {
         {!isCod && (
           <button className="small-btn secondary" onClick={() => togglePriority(row)}>
             {row.priority ? t("Премахни приоритет") : t("Маркирай приоритет")}
+          </button>
+        )}
+        {!isCod && (market?.shopifySourceCount ?? 0) > 0 && (
+          <button
+            className="small-btn secondary"
+            onClick={() => startMarketCheck([row.productId])}
+            disabled={marketRunning || marketStarting}
+            title={t("Търси този продукт при Shopify конкурентите сега")}
+          >
+            {t("Провери")}
           </button>
         )}
       </>
@@ -764,11 +892,7 @@ export function PricingTable() {
             {renderSourceCell(row, s)}
           </td>
         ))}
-        {!isCod && (
-          <td>
-            <Money value={row.minComp} currency={currentStore!.currency} eurRate={data!.storeCurrencyEurRate} />
-          </td>
-        )}
+        {!isCod && <td>{renderMinCell(row)}</td>}
         <td>{row.deltaPct != null ? `${row.deltaPct > 0 ? "+" : ""}${row.deltaPct.toFixed(1)}%` : "—"}</td>
         {isCod && (
           <td title={row.recommendedComparePrice == null ? row.recommendedComparePriceReason ?? undefined : undefined}>
@@ -797,7 +921,65 @@ export function PricingTable() {
         <h1>
           {t("Ценообразуване")} — {currentStore.name}
         </h1>
+        {!isCod && (market?.shopifySourceCount ?? 0) > 0 && (
+          <button
+            onClick={() => startMarketCheck()}
+            disabled={marketRunning || marketStarting}
+            title={t("Прочита целите каталози на Shopify конкурентите и съпоставя всички продукти. Безплатно.")}
+          >
+            {marketRunning ? t("Проверява се…") : t("Провери пазара за всички")}
+          </button>
+        )}
       </div>
+
+      {!isCod && marketError && (
+        <div className="market-banner market-banner-error">
+          {marketError}{" "}
+          <button className="small-btn secondary" onClick={() => setMarketError(null)}>
+            ✕
+          </button>
+        </div>
+      )}
+      {!isCod && market?.job && !marketDismissed && (
+        <div className={`market-banner ${market.job.running ? "market-banner-info" : market.job.errors.length > 0 ? "market-banner-warning" : "market-banner-success"}`}>
+          <div>
+            <strong>
+              {market.job.running
+                ? market.job.kind === "all"
+                  ? t("Проверка на пазара за всички продукти…")
+                  : t("Проверка на пазара за избраните продукти…")
+                : t("Проверката на пазара приключи")}
+            </strong>
+            {market.job.total > 0 && market.job.running && (
+              <span className="muted small"> {t("{done} от {total}", { done: market.job.done, total: market.job.total })}</span>
+            )}
+          </div>
+          {market.job.message && <div>{market.job.message}</div>}
+          {!market.job.running && market.job.report && (
+            <div className="small">
+              {t("Прочетени оферти: {read} · съпоставени: {matched} · в друг размер: {other} · несъпоставени: {unmatched}", {
+                read: market.job.report.offersRead,
+                matched: market.job.report.matched,
+                other: market.job.report.otherSize,
+                unmatched: market.job.report.unmatched,
+              })}{" "}
+              {market.job.report.unmatched > 0 && <Link to="/unmatched">{t("Към несъпоставените →")}</Link>}
+            </div>
+          )}
+          {market.job.errors.length > 0 && (
+            <ul className="small">
+              {market.job.errors.map((e, i) => (
+                <li key={i}>{e}</li>
+              ))}
+            </ul>
+          )}
+          {!market.job.running && (
+            <button className="small-btn secondary" onClick={() => setMarketDismissed(true)}>
+              {t("Скрий")}
+            </button>
+          )}
+        </div>
+      )}
 
       {isCod && (
         <CodFormulaPanel
@@ -897,6 +1079,16 @@ export function PricingTable() {
               {t("Приложи")}
             </button>
           </span>
+          {!isCod && (market?.shopifySourceCount ?? 0) > 0 && (
+            <button
+              className="secondary"
+              onClick={() => startMarketCheck(Array.from(selected))}
+              disabled={marketRunning || marketStarting}
+              title={t("Търси избраните продукти при Shopify конкурентите сега")}
+            >
+              {t("Провери пазара за избраните")}
+            </button>
+          )}
           <button onClick={publishSelected} disabled={bulkPublishing}>
             {bulkPublishing ? t("Публикуване…") : t("Публикувай {count} избрани", { count: selected.size })}
           </button>
@@ -1152,9 +1344,7 @@ export function PricingTable() {
                   {!isCod && (
                     <div className="field">
                       <span className="field-label">{t("Мин.")}</span>
-                      <span className="field-value">
-                        <Money value={row.minComp} currency={currentStore.currency} eurRate={data.storeCurrencyEurRate} />
-                      </span>
+                      <span className="field-value">{renderMinCell(row)}</span>
                     </div>
                   )}
                   <div className="field">

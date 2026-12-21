@@ -112,4 +112,7 @@ export const sources: Record<string, string> = {
   "Запази промените": "Save changes",
   "Добави източник": "Add source",
   "Отказ": "Cancel",
+
+  // Competitors' prices check (Shopify shops)
+  "Само адресът на магазина. Проверява се дали е Shopify; валутата се взима сама. Проверките се пускат само ръчно от „Ценообразуване“.": "Just the shop's address. It is checked to be a Shopify shop; the currency is read from it. Checks only run by hand from „Pricing“.",
 };
