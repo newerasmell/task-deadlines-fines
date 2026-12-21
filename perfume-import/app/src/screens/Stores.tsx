@@ -2,7 +2,6 @@ import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link } from 'react-router'
 import { AppNav } from '../components/AppNav'
-import { Competitors } from '../components/Competitors'
 import { ConnectStore } from '../components/ConnectStore'
 import { Groups } from '../components/Groups'
 import { JobBanner } from '../components/JobBanner'
@@ -160,7 +159,6 @@ export function StoresScreen() {
             </div>
           </>
         )}
-        <Competitors />
       </main>
     </div>
   )

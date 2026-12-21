@@ -4,7 +4,6 @@ import { Link, useNavigate, useParams } from 'react-router'
 import { FieldPanel } from '../components/FieldPanel'
 import { DeleteProduct } from '../components/DeleteProduct'
 import { FillMissing } from '../components/FillMissing'
-import { MarketSection } from '../components/MarketSection'
 import { SendButton } from '../components/SendDialog'
 import { SpreadButton } from '../components/SpreadButton'
 import { Failure, Loading } from '../components/States'
@@ -86,7 +85,6 @@ export function ProductScreen() {
               {batch.data.kind === 'audit' && <FromOtherStores batchId={batch.data.id} productId={product.id} />}
               {batch.data.kind === 'audit' && <LiveChangesSection batchId={batch.data.id} productId={product.id} />}
               <PricesSection batch={batch.data} product={product} />
-              <MarketSection productId={product.id} />
               <FieldsTable batch={batch.data} product={product} open={open} onOpen={setOpen} />
             </div>
           </div>

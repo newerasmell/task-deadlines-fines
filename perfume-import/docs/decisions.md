@@ -404,17 +404,9 @@ group, now come only from the stores' own copies (read from Shopify) when there 
 pictures kept here count only from those copies.
 
 
-## 54. Competitors' prices, step 1: Shopify shops, checked by hand
+## 54. Competitors' prices belong to PricePilot
 
-„Пазарът“ shows our price beside the competitors' for the same product, per market (a country of our stores).
-Step 1 reads Shopify shops only, from their public storefront (products.json, a product's .js, the predictive
-search): free, no key, nothing paid. Nothing runs by itself: „Провери пазара за всички“ in „Продукти“ reads every
-competitor's whole catalog and checks every product of ours in its markets (a job of the Shopify kind, beside an
-AI job); „Провери избраните“ and „Провери пазара за този продукт“ ask each competitor of the product's markets for
-it now (its search, then each hit's page). The whole catalog has no barcodes, so there an offer is matched by
-brand, name words, concentration (Cologne counts as one: „Aventus Cologne“ is not „Aventus“), volume and tester;
-a product's page has its barcode, and the EAN is the surest match. A word one side has and the other not („for
-Her“, „Gift Set“) makes it another product; Greek or Cyrillic description words and the decant, size and
-marketing words of our markets do not count. The market price for our size is the cheapest available offer of the
-same size, else our size times the median € per ml of the same kind (decants and minis up to 25 ml apart from
-full bottles). Competitors are added in „Магазини“ → „Конкуренти“ (a shop that is not on Shopify says so: step 2).
+A check of competitors' prices was built here (Shopify shops read by hand, a „Пазарът“ panel and list column)
+and then moved: PricePilot (pricepilot/ in this repository) is the app for competitive pricing, with its sources,
+price formula and publishing. The code stays in this repository's history (commit 8d60cc8 on
+claude/eloquent-bell-brygld) for PricePilot to take from; its tables are dropped here (migration d5f9b2a4c3e8).
