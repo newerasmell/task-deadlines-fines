@@ -10,6 +10,9 @@ import type { CatalogEntry, CatalogFilter, CatalogStore } from '../lib/api'
 import { cn } from '../lib/cn'
 import { ago, plural } from '../lib/labels'
 import { useCatalog, useLatestJob, useStores, useSyncStores } from '../lib/queries'
+import { api } from '../lib/api'
+import { diffText } from '../components/MarketSection'
+import { useQueryClient } from '@tanstack/react-query'
 
 // Продукти: every product of every store in one list, found by name or EAN. A row opens the product; a store
 // square opens that store's copy.
@@ -20,9 +23,12 @@ const FILTERS: { key: CatalogFilter; label: string }[] = [
   { key: 'bad', label: 'Нужна е намеса' },
   { key: 'missing', label: 'Липсва в някой магазин' },
   { key: 'fixes', label: 'Автоматични поправки' },
+  { key: 'over', label: 'Над пазара' },
+  { key: 'under', label: 'Под пазара' },
+  { key: 'unchecked', label: 'Непроверен пазар' },
 ]
 const PAGE = 100
-const COLUMNS = 'grid-cols-[44px_minmax(0,1fr)_120px_auto_170px]'
+const COLUMNS = 'grid-cols-[36px_44px_minmax(0,1fr)_120px_auto_150px_170px]'
 
 function todo(entry: CatalogEntry): { text: string; tone: string } {
   const states = Object.values(entry.stores).map((s) => s.state)
@@ -47,6 +53,14 @@ export function CatalogScreen() {
   const [limit, setLimit] = useState(PAGE)
   const catalog = useCatalog(q, filter, limit)
   const sync = useSyncStores()
+  const [picked, setPicked] = useState<Set<number>>(new Set())
+  const toggle = (id: number) =>
+    setPicked((now) => {
+      const next = new Set(now)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
 
   // Search as you type, a moment after the last key.
   useEffect(() => {
@@ -102,6 +116,7 @@ export function CatalogScreen() {
 
         {sync.error && <div className="text-sm text-blocked-text">{sync.error.message}</div>}
         <JobBanner only={['sync']} />
+        <MarketButtons picked={picked} total={catalog.data?.total ?? 0} onDone={() => setPicked(new Set())} />
 
         <label className="relative block max-w-[640px]">
           <span className="sr-only">Търси продукт</span>
@@ -142,11 +157,12 @@ export function CatalogScreen() {
         ) : (
           <>
             <div className="overflow-x-auto rounded-lg border border-line">
-              <div role="table" aria-label="Продукти" className="min-w-[900px]">
+              <div role="table" aria-label="Продукти" className="min-w-[1080px]">
                 <div
                   role="row"
                   className={`grid ${COLUMNS} items-center border-b border-line bg-surface text-xs font-medium text-ink-2`}
                 >
+                  <div role="columnheader" />
                   <div role="columnheader" />
                   <div role="columnheader" className="px-3 py-[9px]">
                     Продукт
@@ -158,11 +174,20 @@ export function CatalogScreen() {
                     Магазини
                   </div>
                   <div role="columnheader" className="px-3 py-[9px]">
+                    Пазар
+                  </div>
+                  <div role="columnheader" className="px-3 py-[9px]">
                     Какво остава
                   </div>
                 </div>
                 {catalog.data.items.map((e) => (
-                  <Row key={e.key} entry={e} stores={catalog.data.stores} />
+                  <Row
+                    key={e.key}
+                    entry={e}
+                    stores={catalog.data.stores}
+                    picked={picked.has(e.product_id)}
+                    onPick={() => toggle(e.product_id)}
+                  />
                 ))}
               </div>
             </div>
@@ -202,10 +227,23 @@ function SyncButton({ sync }: { sync: ReturnType<typeof useSyncStores> }) {
   )
 }
 
-function Row({ entry, stores }: { entry: CatalogEntry; stores: CatalogStore[] }) {
+function Row({
+  entry,
+  stores,
+  picked,
+  onPick,
+}: {
+  entry: CatalogEntry
+  stores: CatalogStore[]
+  picked: boolean
+  onPick: () => void
+}) {
   const navigate = useNavigate()
   const to = `/batches/${entry.batch_id}/products/${entry.product_id}`
   const t = todo(entry)
+  const m = entry.market
+  // the copy furthest from the market, over it first (that one loses sales), else the one under it
+  const shown = (m.over ?? 0) > 0.05 ? diffText(m.over) : (m.under ?? 0) < -0.05 ? diffText(m.under) : diffText(m.over)
   return (
     <div
       role="row"
@@ -215,6 +253,15 @@ function Row({ entry, stores }: { entry: CatalogEntry; stores: CatalogStore[] })
         'hover:bg-surface',
       )}
     >
+      <div role="cell" className="flex justify-center" onClick={(e) => e.stopPropagation()}>
+        <input
+          type="checkbox"
+          checked={picked}
+          onChange={onPick}
+          aria-label={`Избери ${entry.title || 'продукта'} за проверка на пазара`}
+          className="size-4"
+        />
+      </div>
       <div role="cell" className="flex justify-center py-1">
         {entry.image ? (
           <img
@@ -240,9 +287,82 @@ function Row({ entry, stores }: { entry: CatalogEntry; stores: CatalogStore[] })
       <div role="cell" className="px-3">
         <StoreChips entry={entry} stores={stores} />
       </div>
+      <div role="cell" className="px-3 text-xs">
+        {shown ? (
+          <span className={cn('whitespace-nowrap rounded-full px-2 py-0.5', shown.tone)}>{shown.text}</span>
+        ) : (
+          <span className="text-muted">{m.checked ? 'няма сравнение' : '—'}</span>
+        )}
+      </div>
       <div role="cell" className={cn('px-3 text-xs', t.tone)}>
         {t.text}
       </div>
+    </div>
+  )
+}
+
+/** „Пазарът“: the picked products checked one by one, or every product with the competitors' catalogs read again
+ * (a job; its result shows in the banner above). Nothing runs by itself. */
+function MarketButtons({ picked, total, onDone }: { picked: Set<number>; total: number; onDone: () => void }) {
+  const client = useQueryClient()
+  const job = useLatestJob()
+  const [progress, setProgress] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [confirmAll, setConfirmAll] = useState(false)
+  const running = !!job.data?.running || progress !== null
+  const one = async () => {
+    setError(null)
+    const ids = [...picked]
+    const failed: string[] = []
+    for (const [i, id] of ids.entries()) {
+      setProgress(`Проверявам ${i + 1} от ${ids.length}…`)
+      try {
+        const r = await api.checkProductMarket(id)
+        failed.push(...(r.errors ?? []))
+      } catch (e) {
+        failed.push((e as Error).message)
+      }
+    }
+    setProgress(null)
+    if (failed.length) setError([...new Set(failed)].join(' '))
+    onDone()
+    void client.invalidateQueries({ queryKey: ['catalog'] })
+    void client.invalidateQueries({ queryKey: ['market'] })
+  }
+  const all = async () => {
+    setConfirmAll(false)
+    setError(null)
+    try {
+      await api.checkMarket()
+      void client.invalidateQueries({ queryKey: ['job', 'latest'] })
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-sm">
+      <span className="text-ink-2">Пазарът:</span>
+      <Button size="sm" disabled={!picked.size || running} onClick={() => void one()}>
+        {progress ?? `Провери избраните (${picked.size})`}
+      </Button>
+      {confirmAll ? (
+        <>
+          <span>
+            Чете каталозите на всички конкуренти и сравнява {plural(total, 'продукт', 'продукта')}. Продължи?
+          </span>
+          <Button size="sm" variant="primary" onClick={() => void all()}>
+            Да, провери
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => setConfirmAll(false)}>
+            Откажи
+          </Button>
+        </>
+      ) : (
+        <Button size="sm" disabled={running} onClick={() => setConfirmAll(true)}>
+          Провери пазара за всички
+        </Button>
+      )}
+      {error && <span className="text-blocked-text">{error}</span>}
     </div>
   )
 }

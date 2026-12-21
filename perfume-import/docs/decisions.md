@@ -402,3 +402,19 @@ integration, with its old picture and AI texts) stays in the list as a copy of t
 „Изравни“ sent that old version everywhere. The source, and the codes and picture of a product made in another
 group, now come only from the stores' own copies (read from Shopify) when there are any, and the original
 pictures kept here count only from those copies.
+
+
+## 54. Competitors' prices, step 1: Shopify shops, checked by hand
+
+„Пазарът“ shows our price beside the competitors' for the same product, per market (a country of our stores).
+Step 1 reads Shopify shops only, from their public storefront (products.json, a product's .js, the predictive
+search): free, no key, nothing paid. Nothing runs by itself: „Провери пазара за всички“ in „Продукти“ reads every
+competitor's whole catalog and checks every product of ours in its markets (a job of the Shopify kind, beside an
+AI job); „Провери избраните“ and „Провери пазара за този продукт“ ask each competitor of the product's markets for
+it now (its search, then each hit's page). The whole catalog has no barcodes, so there an offer is matched by
+brand, name words, concentration (Cologne counts as one: „Aventus Cologne“ is not „Aventus“), volume and tester;
+a product's page has its barcode, and the EAN is the surest match. A word one side has and the other not („for
+Her“, „Gift Set“) makes it another product; Greek or Cyrillic description words and the decant, size and
+marketing words of our markets do not count. The market price for our size is the cheapest available offer of the
+same size, else our size times the median € per ml of the same kind (decants and minis up to 25 ml apart from
+full bottles). Competitors are added in „Магазини“ → „Конкуренти“ (a shop that is not on Shopify says so: step 2).

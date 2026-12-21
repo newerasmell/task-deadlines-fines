@@ -19,7 +19,12 @@ FILTERS = {
     "bad": lambda e: any(s["state"] == "bad" for s in e["stores"].values()),
     "missing": lambda e: e["missing"] > 0,
     "fixes": lambda e: e["fixes"] > 0,
+    # „Пазарът“ (decisions #54): a copy more than 5% over or under the market, or never checked.
+    "over": lambda e: (e["market"]["over"] or 0) > MARKET_MARGIN,
+    "under": lambda e: (e["market"]["under"] or 0) < -MARKET_MARGIN,
+    "unchecked": lambda e: not e["market"]["checked"],
 }
+MARKET_MARGIN = 0.05
 
 
 def _engine():
@@ -364,6 +369,7 @@ def catalog(q: str = "", filter: str = "all", offset: int = 0, limit: int = 100,
     from db.stores import list_stores
 
     entries, present = _entries(fresh)
+    entries = _with_market(entries)
     words = q.casefold().split()
     found = [e for e in entries if _matches(e, words)] if words else entries
     counts = {name: sum(1 for e in found if test(e)) for name, test in FILTERS.items()}
@@ -385,6 +391,29 @@ def catalog(q: str = "", filter: str = "all", offset: int = 0, limit: int = 100,
         "items": shown[offset : offset + limit],
         "found": len(shown),
     }
+
+
+def _with_market(entries: list[dict]) -> list[dict]:
+    """Each entry with its last market check: the most over and most under of its copies (the cached list itself
+    is not changed)."""
+    from db.market import summaries
+
+    checks = summaries()
+    out = []
+    for e in entries:
+        found = [checks[at["product_id"]] for at in e["stores"].values() if at["product_id"] in checks]
+        diffs = [c["diff"] for c in found if c["diff"] is not None]
+        out.append(
+            {
+                **e,
+                "market": {
+                    "over": max(diffs) if diffs else None,
+                    "under": min(diffs) if diffs else None,
+                    "checked": bool(found),
+                },
+            }
+        )
+    return out
 
 
 def visible(product_id: int, fresh: bool = True) -> int:

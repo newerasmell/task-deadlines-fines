@@ -404,7 +404,15 @@ export type StoreOptions = {
 };
 
 export type CatalogState = "live" | "diff" | "ready" | "bad" | "none";
-export type CatalogFilter = "all" | "todo" | "bad" | "missing" | "fixes";
+export type CatalogFilter =
+  | "all"
+  | "todo"
+  | "bad"
+  | "missing"
+  | "fixes"
+  | "over"
+  | "under"
+  | "unchecked";
 export type CatalogStoreState = {
   state: CatalogState;
   product_id: number;
@@ -422,6 +430,54 @@ export type CatalogEntry = {
   missing: number;
   fixes: number; // stores where the store's rules fixed something that is not sent yet
   stores: Record<string, CatalogStoreState>;
+  // the last market check: the most over and most under of its copies (0.24 = 24% over the market)
+  market: { over: number | null; under: number | null; checked: boolean };
+};
+
+export type Competitor = {
+  id: number;
+  domain: string;
+  country: string;
+  label: string;
+  kind: string;
+  currency: string | null;
+  read_at: string | null;
+  products: number | null;
+  error: string | null;
+};
+export type MarketOffer = {
+  competitor: string;
+  domain: string;
+  url: string;
+  title: string;
+  ml: number | null;
+  price: number;
+  currency: string | null;
+  eur: number;
+  per_ml: number | null;
+  available: boolean;
+  how: "EAN" | "име и обем" | "име, друг обем";
+};
+export type MarketOurs = {
+  store: string;
+  label: string;
+  currency: string | null;
+  price: number | null;
+  eur: number | null;
+  market_eur: number | null;
+  diff: number | null;
+  by: "same" | "per_ml" | null;
+};
+export type ProductMarket = {
+  product_id: number;
+  errors?: string[];
+  markets: {
+    country: string;
+    checked_at: string | null;
+    competitors: boolean;
+    ours: MarketOurs[];
+    offers: MarketOffer[];
+  }[];
 };
 export type CatalogStore = {
   key: string;
@@ -577,6 +633,19 @@ export const api = {
     post<{ job_id: string }>("/api/stores/track-inventory", {}),
   syncStores: (stores?: string[]) =>
     post<{ job_id: string }>("/api/stores/sync", { stores: stores ?? null }),
+  competitors: () =>
+    request<{ competitors: Competitor[]; countries: string[] }>(
+      "/api/competitors",
+    ),
+  addCompetitor: (domain: string, country: string) =>
+    post<Competitor>("/api/competitors", { domain, country }),
+  removeCompetitor: (id: number) =>
+    del<{ removed: number }>(`/api/competitors/${id}`),
+  checkMarket: () => post<{ job_id: string }>("/api/competitors/check", {}),
+  productMarket: (productId: number) =>
+    request<ProductMarket>(`/api/products/${productId}/market`),
+  checkProductMarket: (productId: number) =>
+    post<ProductMarket>(`/api/products/${productId}/market`, {}),
   deleteProduct: (id: number) =>
     del<{ deleted: number; batch_deleted: boolean }>(`/api/products/${id}`),
   spread: (productId: number, store: string) =>

@@ -103,6 +103,25 @@ def send(product_id: int, body: Send, x_actor: str | None = Header(default=None)
     return _call(sending.run, product_id, body.stores, body.status, actor_name(x_actor))
 
 
+@router.get("/products/{product_id}/market")
+def product_market(product_id: int):
+    """„Пазарът“: the product's last market check, per market (decisions #54)."""
+    from db import market
+
+    return _call(market.market, product_id)
+
+
+@router.post("/products/{product_id}/market")
+def check_product_market(product_id: int):
+    """„Провери пазара“ for this product now: each competitor of its markets asked for it."""
+    from db import market
+
+    try:
+        return _call(market.check_product, product_id)
+    except market.MarketCheckError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
 @router.get("/products/{product_id}/catalog")
 def product_catalog(product_id: int):
     return _call(catalog.entry_for, product_id, False)
